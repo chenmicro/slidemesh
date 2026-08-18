@@ -348,6 +348,12 @@ The same rule protects the schema's `ext` contract, since a serializer that enum
 
 In `ShapeNodeData` the split is visible field by field: `source` is original and absent on authored containers; `z`, `opacity`, `isVisible`, `layout`, `overrides`, `styleRef`, and `styleOverrides` are authored, with `z` and `layout` seeded from `source` at ingest. Field-level detail is in [`manifest.ts`](src/core/model/manifest.ts) and deliberately not repeated here.
 
+Modeled leaf payload is explicit rather than hidden in an extension bag: text frames carry their plain
+text in `ShapeNodeData.text`, and pictures carry an `image` reference containing the archive-relative
+part path and content type. The bytes remain untouched under `res/`; the manifest reference is what lets
+the HTML renderer inline the image while preserving portability. Rich run-level text formatting and
+unrecognized media metadata remain eligible for loss-ledger rows and extension data.
+
 `LayoutSpec` is deliberately small — reflow intent, not a mirror of CSS. One type covers a node's behavior as an item (`mode`, `width`/`height`, min/max, `aspectLock`, `align`, `grow`, `order`, `gridArea`, `margin`) and as a container (`display`, `direction`, `wrap`, `gap`, `padding`, `justify`, `alignItems`, `templateColumns`/`templateRows`); the container half is meaningful only when `display` is set.
 
 **Units follow the same split.** Source geometry is EMU. Authored sizes are plain CSS strings — `"50%"`, `"1fr"`, `"auto"`, `"24pt"`, `"120px"` — because the browser resolves layout and we hand the result to the exporter. Fixed px converts at 9525 EMU/px.

@@ -4,13 +4,31 @@
 
 Requirements and design live in [DESIGN.md](DESIGN.md); this file tracks progress only.
 
+## Execution policy
+
+- Keep this checkpoint current as work advances; each completed plan step records what changed and what
+  remains before the next step starts.
+- When implementation exposes a design omission or contradiction, update [DESIGN.md](DESIGN.md) in the
+  same step before committing the correction.
+- Use the latest package releases. If a latest release has an incompatible peer contract, keep the latest
+  compatible release only for that dependency and record the exception here before committing.
+- Commit each completed step separately. Every commit uses the active Git author identity for
+  `Signed-off-by` and includes a `Co-authored-by` trailer for the model that performed the write.
+
+The 2026-08-19 dependency baseline is React 19.2.8, Vite 8.2.1, Vitest 4.1.11, Electron 43.4.0,
+electron-builder 26.15.3, and ESLint 10.8.1. TypeScript remains at 5.9.3 as the latest compatible
+release: the latest `@typescript-eslint` and `ts-json-schema-generator` contracts currently require
+TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint toolchain yet.
+
 ## Resume here
 
-- **Current state:** The Electron/Vite React TypeScript shell and dependency/test command surface are
-  scaffolded. The manifest schema, core API contracts, tree mutations, and PPTX parser are now being
-  implemented; no real deck has been validated yet.
-- **Next action:** Complete the framework-agnostic core barrel, generated JSON Schema, and tests, then
-  validate the PPTX ingest path against synthesized fixtures.
+- **Current state:** The Electron/Vite React TypeScript shell and framework-agnostic manifest/API
+  foundation are committed. A fixture-backed PPTX parser now inventories parts, preserves sibling z,
+  records provenance, models text/images, and ledgers unsupported content; core tests, typecheck, lint,
+  schema generation, and the Vite/Electron bundle build pass. Workspace persistence, HTML rendering,
+  export, and the broker are not implemented yet.
+- **Next action:** Add workspace middleware persistence and the Phase 1 `presentation.open/save` core path,
+  then build the HTML preview/compiler around the parsed model.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -85,10 +103,11 @@ Settled; see the linked sections for rationale.
    `src/core/model/manifest.ts` already exists, so scaffold to a temp dir and merge rather than letting it
    claim the repo root. Added `fflate`, `fast-xml-parser`, `dom-to-pptx`, Vitest, Playwright, and schema
    generation dependencies; the core barrel and schema generation remain in progress.
-2. Author synthesized fixtures under `test/fixtures/`: nested groups, text frames, images, and at least
+2. **Complete 2026-08-19:** Author synthesized fixtures under `test/fixtures/`: nested groups, text frames, images, and at least
    one chart or SmartArt to force `unmodeled[]` rows.
-3. **Freeze the manifest schema.** Everything downstream reads or writes this shape.
-4. **Ingest → middleware** — `presentation.open` (Deferred, import branch): unzip, inventory parts, walk slide XML into
+3. **Complete 2026-08-19:** Freeze the manifest schema, including modeled text and image references required by the HTML/export spine. Everything downstream reads or writes this shape.
+4. **In progress 2026-08-19:** Pure `ingestPptx` covers unzip, inventory, ordered slide parsing, `SourceRef` provenance, text/images, placeholder styles, and loss rows against the synthesized deck. The `presentation.open` workspace/middleware branch remains.
+   `presentation.open` (Deferred, import branch): unzip, inventory parts, walk slide XML into
    `TreeItemRecord[]` with `SourceRef` (provenance + original bounds and `z`), seed each `layout` as
    `mode:'absolute'` in EMU, capture `placeholder` and slide `layoutType`, derive an initial `styles[]`
    with automatic `styleRef`s for recognized placeholders, and write an `unmodeled[]` row for everything
@@ -125,15 +144,15 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 
 | Gate | Status |
 | :--- | :--- |
-| Geometry (Vitest/node) | Not written |
-| Manifest: schema, save→reload, inventory coverage, no silent drops | Not written |
-| Portability: no absolute path anywhere in the manifest; workspace survives being moved | Not written |
-| Serialization: no computed key ever written; unknown `ext` survives a save | Not written |
-| Errors: every code has remediation text; unknown codes fall back, never throw | Not written |
-| Open: `.pptx` import and `manifest.json` reopen both reach the same model | Not written |
-| Tree invariants: single root, no cycles, parents resolve, sibling `order` unique | Not written |
-| Order keys: `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | Not written |
-| Isolation: `core` rejects React/Electron/MCP imports | Not written |
+| Geometry (Vitest/node) | Fixture bounds and EMU source provenance covered |
+| Manifest: schema, save→reload, inventory coverage, no silent drops | Schema/serialization/inventory coverage covered; workspace save pending |
+| Portability: no absolute path anywhere in the manifest; workspace survives being moved | Absolute-path validation covered; moved-workspace test pending |
+| Serialization: no computed key ever written; unknown `ext` survives a save | Covered by Vitest |
+| Errors: every code has remediation text; unknown codes fall back, never throw | Implemented; dedicated test pending |
+| Open: `.pptx` import and `manifest.json` reopen both reach the same model | PPTX parser covered; API open/reopen pending |
+| Tree invariants: single root, no cycles, parents resolve, sibling `order` unique | Covered by runtime validator and fixture test |
+| Order keys: `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | Covered by Vitest |
+| Isolation: `core` rejects React/Electron/MCP imports | Covered by Vitest |
 | Fidelity (Playwright): reparse own output, compare leaf geometry and content | Not written |
 | Structural smoke: headless LibreOffice over every export | Not written |
 | Text metrics: wrapped line count per frame (bundled fonts) | Not written |
@@ -143,25 +162,32 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Latency classes: every method within its declared class | Not measured |
 | Fidelity baseline committed | Not measured |
 
-Nothing has been run — no test infrastructure exists yet.
+`pnpm run test`, `typecheck`, `lint`, and `generate:schema` pass. `vite build` produces the renderer,
+main, and preload bundles on the latest Vite/Electron stack. Full installer packaging may still require
+network access for platform artifacts and signing credentials.
 
 ## Repository state
 
 | Path | Status |
 | :--- | :--- |
-| [DESIGN.md](DESIGN.md) | Committed `1107761`. Requirements & design; the architecture of record. |
-| [src/core/model/manifest.ts](src/core/model/manifest.ts) | Schema contract plus modeled text/image payload fields; runtime implementation in progress. |
-| [src/core/model/order-key.ts](src/core/model/order-key.ts) | Fractional order-key implementation in progress. |
+| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 to document modeled text/image payloads. |
+| [src/core/model/manifest.ts](src/core/model/manifest.ts) | Frozen schema contract, including modeled text/image payload fields. |
+| [src/core/model/order-key.ts](src/core/model/order-key.ts) | Implemented fractional order-key algebra and sibling compaction. |
+| [src/core/model/manifest.schema.json](src/core/model/manifest.schema.json) | Generated from `manifest.ts` by the build script. |
+| [src/core/index.ts](src/core/index.ts), [src/core/api/](src/core/api/) | Public framework-agnostic barrel, request/response types, and error remediation table. |
 | [doc/api/core-api-spec.md](doc/api/core-api-spec.md) | Committed `1107761`. Envelope fixed, method inventory open. Its types will live in `src/core/api/types.ts`. |
 | [README.md](README.md) | Committed `1107761`. Orientation and document index. |
 | `CHECKPOINT.md` | This file. |
 | [LICENSE](LICENSE), [.gitignore](.gitignore) | Committed `4d78cfd`. |
 | `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript bootstrap; dependency and test scripts are present. |
-| `src/core/api/`, `src/core/model/manifest-utils.ts`, `src/core/parser/`, `src/core/transformer/` | Initial framework-agnostic implementation in progress; not yet committed as a completed step. |
+| `src/core/model/manifest-utils.ts` | Runtime validation and explicit durable serialization. |
+| `src/core/parser/`, `test/fixtures/`, `test/*.test.ts` | Fixture-backed PPTX ingest and core contract tests. |
+| `src/core/transformer/` | Initial tree mutation implementation in progress; pending its own commit/tests. |
 
 Two commits on `main`: `4d78cfd` (initial, already on `origin/main`) and `1107761` (design set). `dev`
 branches from `1107761` and carries this file. Nothing beyond the initial commit has been pushed.
-Working tree contains the bootstrap plus the uncommitted core implementation for the next step.
+Working tree contains the committed foundation plus the fixture/parser step being committed and the
+uncommitted transformer work for the next step.
 
 ## Commit policy
 
