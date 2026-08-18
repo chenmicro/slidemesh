@@ -25,10 +25,11 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
 - **Current state:** The Electron/Vite React TypeScript shell and framework-agnostic manifest/API
   foundation are committed. A fixture-backed PPTX parser now inventories parts, preserves sibling z,
   records provenance, models text/images, and ledgers unsupported content; core tests, typecheck, lint,
-  schema generation, and the Vite/Electron bundle build pass. Workspace persistence, HTML rendering,
-  export, and the broker are not implemented yet.
-- **Next action:** Add workspace middleware persistence and the Phase 1 `presentation.open/save` core path,
-  then build the HTML preview/compiler around the parsed model.
+  schema generation, and the Vite/Electron bundle build pass. Injected workspace middleware now writes
+  untouched `res/` parts and atomically saves/reopens `manifest.json`; HTML rendering, export, and the
+  broker are not implemented yet.
+- **Next action:** Implement the tested tree mutations and API broker envelope, then build the HTML
+  preview/compiler around the parsed model.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -106,7 +107,7 @@ Settled; see the linked sections for rationale.
 2. **Complete 2026-08-19:** Author synthesized fixtures under `test/fixtures/`: nested groups, text frames, images, and at least
    one chart or SmartArt to force `unmodeled[]` rows.
 3. **Complete 2026-08-19:** Freeze the manifest schema, including modeled text and image references required by the HTML/export spine. Everything downstream reads or writes this shape.
-4. **In progress 2026-08-19:** Pure `ingestPptx` covers unzip, inventory, ordered slide parsing, `SourceRef` provenance, text/images, placeholder styles, and loss rows against the synthesized deck. The `presentation.open` workspace/middleware branch remains.
+4. **Complete core middleware 2026-08-19:** Pure `ingestPptx` covers unzip, inventory, ordered slide parsing, `SourceRef` provenance, text/images, placeholder styles, and loss rows against the synthesized deck. Injected workspace IO writes `res/<part>` and atomically saves/reopens `manifest.json`; the transport-facing `presentation.open` broker remains.
    `presentation.open` (Deferred, import branch): unzip, inventory parts, walk slide XML into
    `TreeItemRecord[]` with `SourceRef` (provenance + original bounds and `z`), seed each `layout` as
    `mode:'absolute'` in EMU, capture `placeholder` and slide `layoutType`, derive an initial `styles[]`
@@ -145,11 +146,11 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Gate | Status |
 | :--- | :--- |
 | Geometry (Vitest/node) | Fixture bounds and EMU source provenance covered |
-| Manifest: schema, save→reload, inventory coverage, no silent drops | Schema/serialization/inventory coverage covered; workspace save pending |
+| Manifest: schema, save→reload, inventory coverage, no silent drops | Schema/serialization/inventory and injected workspace round-trip covered |
 | Portability: no absolute path anywhere in the manifest; workspace survives being moved | Absolute-path validation covered; moved-workspace test pending |
 | Serialization: no computed key ever written; unknown `ext` survives a save | Covered by Vitest |
 | Errors: every code has remediation text; unknown codes fall back, never throw | Implemented; dedicated test pending |
-| Open: `.pptx` import and `manifest.json` reopen both reach the same model | PPTX parser covered; API open/reopen pending |
+| Open: `.pptx` import and `manifest.json` reopen both reach the same model | Core parser/workspace covered; API open/reopen pending |
 | Tree invariants: single root, no cycles, parents resolve, sibling `order` unique | Covered by runtime validator and fixture test |
 | Order keys: `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | Covered by Vitest |
 | Isolation: `core` rejects React/Electron/MCP imports | Covered by Vitest |
@@ -182,6 +183,7 @@ network access for platform artifacts and signing credentials.
 | `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript bootstrap; dependency and test scripts are present. |
 | `src/core/model/manifest-utils.ts` | Runtime validation and explicit durable serialization. |
 | `src/core/parser/`, `test/fixtures/`, `test/*.test.ts` | Fixture-backed PPTX ingest and core contract tests. |
+| `src/core/workspace/` | Injected workspace import, atomic manifest save, and manifest reopen. |
 | `src/core/transformer/` | Initial tree mutation implementation in progress; pending its own commit/tests. |
 
 Two commits on `main`: `4d78cfd` (initial, already on `origin/main`) and `1107761` (design set). `dev`

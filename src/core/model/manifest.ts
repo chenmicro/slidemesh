@@ -313,6 +313,7 @@ export interface UnmodeledRecord {
 /** Written after each export so fidelity is tracked over time, not measured once. */
 export interface ExportRecord {
   exportedAt: string;
+  /** Output location relative to the workspace directory; never an absolute path. */
   outputPath: string;
   targetId: string; // fidelity numbers are meaningless without the target
   writer: string; // "dom-to-pptx"

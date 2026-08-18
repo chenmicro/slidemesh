@@ -364,6 +364,18 @@ export function validateManifest(value: unknown): ManifestIssue[] {
     }
   }
 
+  if (value.lastExport !== undefined) {
+    if (!isRecord(value.lastExport)) {
+      issues.push({ path: '$.lastExport', message: 'must be an object' });
+    } else {
+      checkRequiredString(issues, '$.lastExport.exportedAt', value.lastExport.exportedAt);
+      checkRelativePath(issues, '$.lastExport.outputPath', value.lastExport.outputPath, false);
+      checkRequiredString(issues, '$.lastExport.targetId', value.lastExport.targetId);
+      checkRequiredString(issues, '$.lastExport.writer', value.lastExport.writer);
+      checkRequiredString(issues, '$.lastExport.writerVersion', value.lastExport.writerVersion);
+    }
+  }
+
   return issues;
 }
 

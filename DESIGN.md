@@ -218,6 +218,10 @@ Ingest produces two artifacts on disk, not just an in-memory model:
 
 **Every path in the manifest is relative.** The workspace is a user-owned document that can be moved, copied, or committed to version control, so an absolute path stored anywhere inside it is a bug. The originating deck is identified by `sha256` rather than by location; `source.relPath` is optional and advisory — a convenience for "reveal the original", omitted entirely when the source sits outside the workspace tree.
 
+The same rule applies to `ExportRecord.outputPath`: it is stored relative to the workspace directory,
+even when the caller supplied an absolute destination outside that directory. The API may accept an
+absolute output path as an operation parameter, but serialization converts it to a relative document path.
+
 The manifest answers, at any moment: **what did we model, what did we not model, and where did each modeled thing come from.** Three consumers depend on it — the app (to reopen a session), the fidelity baseline (computed from the ledger rather than judged by hand), and any future surgical XML writer (which needs byte ranges to splice into).
 
 **The schema lives in source, not in docs:** [`src/core/model/manifest.ts`](src/core/model/manifest.ts) is the single definition, imported by core, renderer, and adapters alike. Documentation carries the diagram and the reasoning; it never restates the types, because a second copy is a copy that drifts. The JSON Schema used to validate a persisted manifest is *generated* from that file at build time.
