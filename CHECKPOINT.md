@@ -1,16 +1,16 @@
 # SlideMesh — Checkpoint 001
 
-**Date:** 2026-08-18 · **Branch:** `dev` @ `1107761` · **Phase 1 of 4: Essential components**
+**Date:** 2026-08-19 · **Branch:** `dev` · **Phase 1 of 4: Essential components**
 
 Requirements and design live in [DESIGN.md](DESIGN.md); this file tracks progress only.
 
 ## Resume here
 
-- **Current state:** Design settled, written up, and committed (`1107761`). No implementation exists —
-  the repo holds contracts only. Phase 1 has not started; nothing has been validated against a real `.pptx`.
-- **Next action:** Sign off the manifest schema at
-  [src/core/model/manifest.ts](src/core/model/manifest.ts), then scaffold `electron-vite` + react-ts
-  (to a temp dir, merged in — see plan step 1) and add `fflate`, `fast-xml-parser`, `dom-to-pptx`, Vitest.
+- **Current state:** The Electron/Vite React TypeScript shell and dependency/test command surface are
+  scaffolded. The manifest schema, core API contracts, tree mutations, and PPTX parser are now being
+  implemented; no real deck has been validated yet.
+- **Next action:** Complete the framework-agnostic core barrel, generated JSON Schema, and tests, then
+  validate the PPTX ingest path against synthesized fixtures.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -81,10 +81,10 @@ Settled; see the linked sections for rationale.
 
 ### Phase 1
 
-1. Add `test-results/` and `playwright-report/` to `.gitignore`, then scaffold `electron-vite` + React + TypeScript **in place** — the generator wants an empty target, and
+1. **Complete 2026-08-19:** Added `test-results/` and `playwright-report/` to `.gitignore`, scaffolded `electron-vite` + React + TypeScript **in place** — the generator wants an empty target, and
    `src/core/model/manifest.ts` already exists, so scaffold to a temp dir and merge rather than letting it
-   claim the repo root. Then add the `src/core/index.ts` barrel and a JSON-Schema generation step
-   (`manifest.ts` → `manifest.schema.json`) wired into the build.
+   claim the repo root. Added `fflate`, `fast-xml-parser`, `dom-to-pptx`, Vitest, Playwright, and schema
+   generation dependencies; the core barrel and schema generation remain in progress.
 2. Author synthesized fixtures under `test/fixtures/`: nested groups, text frames, images, and at least
    one chart or SmartArt to force `unmodeled[]` rows.
 3. **Freeze the manifest schema.** Everything downstream reads or writes this shape.
@@ -150,17 +150,18 @@ Nothing has been run — no test infrastructure exists yet.
 | Path | Status |
 | :--- | :--- |
 | [DESIGN.md](DESIGN.md) | Committed `1107761`. Requirements & design; the architecture of record. |
-| [src/core/model/manifest.ts](src/core/model/manifest.ts) | Committed `1107761`. Schema awaiting sign-off; types only, no implementation. |
-| [src/core/model/order-key.ts](src/core/model/order-key.ts) | Committed `1107761`. Declared contract; no implementation. |
+| [src/core/model/manifest.ts](src/core/model/manifest.ts) | Schema contract plus modeled text/image payload fields; runtime implementation in progress. |
+| [src/core/model/order-key.ts](src/core/model/order-key.ts) | Fractional order-key implementation in progress. |
 | [doc/api/core-api-spec.md](doc/api/core-api-spec.md) | Committed `1107761`. Envelope fixed, method inventory open. Its types will live in `src/core/api/types.ts`. |
 | [README.md](README.md) | Committed `1107761`. Orientation and document index. |
 | `CHECKPOINT.md` | This file. |
 | [LICENSE](LICENSE), [.gitignore](.gitignore) | Committed `4d78cfd`. |
-| `src/core/api/`, `src/main/`, `src/renderer/`, `test/`, `package.json`, `electron.vite.config.ts` | Do not exist. |
+| `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript bootstrap; dependency and test scripts are present. |
+| `src/core/api/`, `src/core/model/manifest-utils.ts`, `src/core/parser/`, `src/core/transformer/` | Initial framework-agnostic implementation in progress; not yet committed as a completed step. |
 
 Two commits on `main`: `4d78cfd` (initial, already on `origin/main`) and `1107761` (design set). `dev`
 branches from `1107761` and carries this file. Nothing beyond the initial commit has been pushed.
-Working tree clean apart from this file.
+Working tree contains the bootstrap plus the uncommitted core implementation for the next step.
 
 ## Commit policy
 
