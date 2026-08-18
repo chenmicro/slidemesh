@@ -192,6 +192,11 @@ export interface ShapeNodeData {
   /** Per-node deviations from the referenced style. Keep rare. */
   styleOverrides?: Partial<Style>;
 
+  /** Modeled text content. Formatting belongs to the shared style and source ledger. */
+  text?: string;
+  /** Modeled image payload; the bytes remain in `res/` and are referenced by part path. */
+  image?: { partPath: string; contentType?: string };
+
   altText?: string;
   ext?: Ext;
 }
