@@ -27,9 +27,10 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
   records provenance, models text/images, and ledgers unsupported content; core tests, typecheck, lint,
   schema generation, and the Vite/Electron bundle build pass. Injected workspace middleware now writes
   untouched `res/` parts and atomically saves/reopens `manifest.json`; HTML rendering, export, and the
-  broker are not implemented yet.
-- **Next action:** Implement the tested tree mutations and API broker envelope, then build the HTML
-  preview/compiler around the parsed model.
+  broker are not implemented yet. The parent-pointer transformer now enforces same-slide moves, cycle
+  prevention, visibility cascades, and z-sorted paint order.
+- **Next action:** Put the tested transformer behind the API broker envelope, then build the HTML preview/
+  compiler around the parsed model.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -118,7 +119,7 @@ Settled; see the linked sections for rationale.
    from the preview.
 6. **Export** — `dom-to-pptx` behind `export.run` (Deferred), taking a target id;
    **measure the fidelity baseline across every fixture before building anything on top of it.**
-7. **Transformer core** — `tree.reparent`, `tree.setVisibility` (both Immediate), with export honoring both.
+7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing and export honoring remain.
 8. **Workspace persistence** — manifest save → reload round trip.
 9. **Shell and process split** — Electron main hosting broker + job queue, the ingest `utilityProcess`,
    the hidden export `BrowserWindow`, and a preload bridge exposing only `invoke` and `on`. A debug window
@@ -184,7 +185,7 @@ network access for platform artifacts and signing credentials.
 | `src/core/model/manifest-utils.ts` | Runtime validation and explicit durable serialization. |
 | `src/core/parser/`, `test/fixtures/`, `test/*.test.ts` | Fixture-backed PPTX ingest and core contract tests. |
 | `src/core/workspace/` | Injected workspace import, atomic manifest save, and manifest reopen. |
-| `src/core/transformer/` | Initial tree mutation implementation in progress; pending its own commit/tests. |
+| `src/core/transformer/` | Tested parent-pointer mutations, visibility cascades, and paint ordering. |
 
 Two commits on `main`: `4d78cfd` (initial, already on `origin/main`) and `1107761` (design set). `dev`
 branches from `1107761` and carries this file. Nothing beyond the initial commit has been pushed.
