@@ -207,6 +207,15 @@ export interface JobFailedEvent {
 
 export type JobEvent = JobProgressEvent | JobDoneEvent | JobFailedEvent;
 
+/** State changes are broadcast independently of the response that triggered them. */
+export interface StatePatchEvent {
+  type: 'state.patch';
+  patch: Patch;
+  origin?: ApiOrigin;
+}
+
+export type CoreEvent = JobEvent | StatePatchEvent;
+
 export const METHOD_LATENCY: Record<Method, LatencyClass> = {
   'presentation.open': 'deferred',
   'presentation.save': 'prompt',

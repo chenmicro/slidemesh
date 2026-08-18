@@ -24,7 +24,7 @@ A single IPC channel carrying a method name — rather than a channel per method
 
 `<domain>.<action>`, both lowerCamelCase, dot-separated.
 
-    presentation.load        tree.reparent          style.update
+    presentation.open        tree.reparent          style.update
     presentation.save        tree.setVisibility     style.create
     export.run               tree.rename            target.create
 
@@ -168,7 +168,7 @@ Commands arrive from the UI, MCP, or the CLI, and all take the same path through
 
 ## 7. Long-running work
 
-`presentation.load` and `export.run` take seconds. They return a job immediately and stream progress on a separate event channel.
+`presentation.open` and `export.run` take seconds. They return a job immediately and stream progress on a separate event channel.
 
 ```jsonc
 // response
@@ -178,9 +178,12 @@ Commands arrive from the UI, MCP, or the CLI, and all take the same path through
 { "type": "job.progress", "jobId": "job_91c2", "phase": "parsing", "pct": 40 }
 { "type": "job.done",     "jobId": "job_91c2", "result": { /* method's data */ } }
 { "type": "job.failed",   "jobId": "job_91c2", "error": { /* §5 error */ } }
+{ "type": "state.patch",  "patch": { "rev": 43, "tree": { "upsert": [], "remove": [] } }, "origin": "mcp" }
 ```
 
 Events use the same error shape as responses. Phases are method-specific strings, and callers must tolerate unknown ones.
+State-patch events carry the same idempotent patch returned to the initiating caller and are delivered to
+every subscriber, including the caller's own origin.
 
 ---
 

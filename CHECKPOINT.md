@@ -26,11 +26,11 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
   foundation are committed. A fixture-backed PPTX parser now inventories parts, preserves sibling z,
   records provenance, models text/images, and ledgers unsupported content; core tests, typecheck, lint,
   schema generation, and the Vite/Electron bundle build pass. Injected workspace middleware now writes
-  untouched `res/` parts and atomically saves/reopens `manifest.json`; HTML rendering, export, and the
-  broker are not implemented yet. The parent-pointer transformer now enforces same-slide moves, cycle
-  prevention, visibility cascades, and z-sorted paint order.
-- **Next action:** Put the tested transformer behind the API broker envelope, then build the HTML preview/
-  compiler around the parsed model.
+  untouched `res/` parts and atomically saves/reopens `manifest.json`; the parent-pointer transformer and
+  the transport-neutral API broker are implemented and tested, including deferred jobs, revision fencing,
+  patch broadcasts, and export bookkeeping. HTML rendering and the real export renderer remain.
+- **Next action:** Build the HTML preview/compiler around the parsed model, then connect its flattened DOM
+  to the export job.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -46,7 +46,7 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
 - [ ] **Fidelity baseline measured and committed** — per fixture, what survived and what was dropped.
 - [ ] An edited cycle (one shape moved, one hidden) produces correspondingly changed output.
 - [ ] `src/core/` compiles and tests pass with no React, Electron, or MCP import.
-- [ ] Request/response envelope implemented per the API spec — `ok` union, error codes, `rev`, patches —
+- [x] Request/response envelope implemented per the API spec — `ok` union, error codes, `rev`, patches —
       with the Phase 1 methods (`presentation.open/save`, `tree.*`, `export.run/preflight`) behind it.
 - [ ] Electron shell boots with the preload bridge wired to the core API.
 
@@ -108,7 +108,7 @@ Settled; see the linked sections for rationale.
 2. **Complete 2026-08-19:** Author synthesized fixtures under `test/fixtures/`: nested groups, text frames, images, and at least
    one chart or SmartArt to force `unmodeled[]` rows.
 3. **Complete 2026-08-19:** Freeze the manifest schema, including modeled text and image references required by the HTML/export spine. Everything downstream reads or writes this shape.
-4. **Complete core middleware 2026-08-19:** Pure `ingestPptx` covers unzip, inventory, ordered slide parsing, `SourceRef` provenance, text/images, placeholder styles, and loss rows against the synthesized deck. Injected workspace IO writes `res/<part>` and atomically saves/reopens `manifest.json`; the transport-facing `presentation.open` broker remains.
+4. **Complete core middleware 2026-08-19:** Pure `ingestPptx` covers unzip, inventory, ordered slide parsing, `SourceRef` provenance, text/images, placeholder styles, and loss rows against the synthesized deck. Injected workspace IO writes `res/<part>` and atomically saves/reopens `manifest.json`.
    `presentation.open` (Deferred, import branch): unzip, inventory parts, walk slide XML into
    `TreeItemRecord[]` with `SourceRef` (provenance + original bounds and `z`), seed each `layout` as
    `mode:'absolute'` in EMU, capture `placeholder` and slide `layoutType`, derive an initial `styles[]`
@@ -119,9 +119,10 @@ Settled; see the linked sections for rationale.
    from the preview.
 6. **Export** — `dom-to-pptx` behind `export.run` (Deferred), taking a target id;
    **measure the fidelity baseline across every fixture before building anything on top of it.**
-7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing and export honoring remain.
-8. **Workspace persistence** — manifest save → reload round trip.
-9. **Shell and process split** — Electron main hosting broker + job queue, the ingest `utilityProcess`,
+7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing is now complete; export honoring remains.
+8. **Workspace persistence — complete 2026-08-19:** Manifest save → reload round trip is covered by injected IO tests and the broker save/reopen test.
+9. **API broker — complete 2026-08-19:** `CoreBroker` routes the Phase 1 methods through the `ok` response union, serializes foreground calls, fences stale revisions, emits idempotent state-patch events, and exposes injected ingest/export jobs. Broker tests cover `.pptx` import, manifest reopen, persistence, jobs, errors, and export metadata.
+10. **Shell and process split** — Electron main hosting broker + job queue, the ingest `utilityProcess`,
    the hidden export `BrowserWindow`, and a preload bridge exposing only `invoke` and `on`. A debug window
    that opens a file and dumps the tree is enough UI for Phase 1.
 
@@ -136,9 +137,9 @@ numbers the decision rests on are on the record rather than recalled.
 
 ### Phases 2–4
 
-10. Interactive tree — `react-complex-tree`, Zustand store, drag-and-drop, visibility. *(Phase 2)*
-11. Responsive layout — `tree.setLayout`, `style.*`, Design Studio, preview pane. *(Phase 3)*
-12. MCP adapter and packaging. *(Phase 4)*
+11. Interactive tree — `react-complex-tree`, Zustand store, drag-and-drop, visibility. *(Phase 2)*
+12. Responsive layout — `tree.setLayout`, `style.*`, Design Studio, preview pane. *(Phase 3)*
+13. MCP adapter and packaging. *(Phase 4)*
 
 ## Validation
 
@@ -150,8 +151,8 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Manifest: schema, save→reload, inventory coverage, no silent drops | Schema/serialization/inventory and injected workspace round-trip covered |
 | Portability: no absolute path anywhere in the manifest; workspace survives being moved | Absolute-path validation covered; moved-workspace test pending |
 | Serialization: no computed key ever written; unknown `ext` survives a save | Covered by Vitest |
-| Errors: every code has remediation text; unknown codes fall back, never throw | Implemented; dedicated test pending |
-| Open: `.pptx` import and `manifest.json` reopen both reach the same model | Core parser/workspace covered; API open/reopen pending |
+| Errors: every code has remediation text; unknown codes fall back, never throw | Implemented and broker error path covered |
+| Open: `.pptx` import and `manifest.json` reopen both reach the same model | Covered through the broker and workspace round trips |
 | Tree invariants: single root, no cycles, parents resolve, sibling `order` unique | Covered by runtime validator and fixture test |
 | Order keys: `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | Covered by Vitest |
 | Isolation: `core` rejects React/Electron/MCP imports | Covered by Vitest |
@@ -176,8 +177,8 @@ network access for platform artifacts and signing credentials.
 | [src/core/model/manifest.ts](src/core/model/manifest.ts) | Frozen schema contract, including modeled text/image payload fields. |
 | [src/core/model/order-key.ts](src/core/model/order-key.ts) | Implemented fractional order-key algebra and sibling compaction. |
 | [src/core/model/manifest.schema.json](src/core/model/manifest.schema.json) | Generated from `manifest.ts` by the build script. |
-| [src/core/index.ts](src/core/index.ts), [src/core/api/](src/core/api/) | Public framework-agnostic barrel, request/response types, and error remediation table. |
-| [doc/api/core-api-spec.md](doc/api/core-api-spec.md) | Committed `1107761`. Envelope fixed, method inventory open. Its types will live in `src/core/api/types.ts`. |
+| [src/core/index.ts](src/core/index.ts), [src/core/api/](src/core/api/) | Public framework-agnostic barrel, broker, request/response types, and error remediation table. |
+| [doc/api/core-api-spec.md](doc/api/core-api-spec.md) | Envelope and method inventory; implementation includes state-patch events and Phase 1 broker routing. |
 | [README.md](README.md) | Committed `1107761`. Orientation and document index. |
 | `CHECKPOINT.md` | This file. |
 | [LICENSE](LICENSE), [.gitignore](.gitignore) | Committed `4d78cfd`. |
@@ -187,10 +188,9 @@ network access for platform artifacts and signing credentials.
 | `src/core/workspace/` | Injected workspace import, atomic manifest save, and manifest reopen. |
 | `src/core/transformer/` | Tested parent-pointer mutations, visibility cascades, and paint ordering. |
 
-Two commits on `main`: `4d78cfd` (initial, already on `origin/main`) and `1107761` (design set). `dev`
-branches from `1107761` and carries this file. Nothing beyond the initial commit has been pushed.
-Working tree contains the committed foundation plus the fixture/parser step being committed and the
-uncommitted transformer work for the next step.
+`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, and broker steps; nothing
+beyond the initial commit has been pushed. The broker step is ready to commit after the validation commands
+recorded above.
 
 ## Commit policy
 
