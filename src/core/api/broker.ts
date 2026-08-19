@@ -521,12 +521,17 @@ export class CoreBroker {
     if (!this.dependencies.runExport) throw apiError('UNSUPPORTED', { message: 'No export renderer is configured' });
     const jobId = this.id('job');
     void this.enqueueJob(jobId, async () => {
-      const result = await this.dependencies.runExport!({ manifest: this.requireManifest(), outputPath: request.params.outputPath, targetId, emit: (event) => this.emit({ ...event, jobId }) });
-      const next = { ...this.requireManifest(), lastExport: { ...result, outputPath: result.outputPath } };
-      assertValidManifest(next);
-      this.manifest = next;
-      this.revision += 1;
-      return { rev: this.revision };
+      try {
+        const result = await this.dependencies.runExport!({ manifest: this.requireManifest(), outputPath: request.params.outputPath, targetId, emit: (event) => this.emit({ ...event, jobId }) });
+        const next = { ...this.requireManifest(), lastExport: { ...result, outputPath: result.outputPath } };
+        assertValidManifest(next);
+        this.manifest = next;
+        this.revision += 1;
+        return { rev: this.revision };
+      } catch (error) {
+        if (isApiError(error)) throw error;
+        throw apiError('EXPORT_FAILED', { message: error instanceof Error ? error.message : String(error), details: { stage: 'render' } });
+      }
     });
     return this.success(request, { jobId });
   }

@@ -174,4 +174,26 @@ describe('core API broker', () => {
     expect(event.type).toBe('job.failed');
     if (event.type === 'job.failed') expect(event.error.code).toBe('UNSUPPORTED');
   });
+
+  it('maps renderer failures to EXPORT_FAILED job errors', async () => {
+    const broker = new CoreBroker({
+      workspace: new MemoryWorkspace(),
+      readSource: async () => ({ data: synthesizedPptx(), fileName: 'synthesized.pptx' }),
+      runExport: async () => { throw new Error('renderer unavailable'); },
+    });
+    const events: CoreEvent[] = [];
+    broker.on((event) => events.push(event));
+
+    const opened = await broker.invoke(request('presentation.open', { path: 'synthesized.pptx' }));
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    await waitForEvent(events, (event) => event.type === 'job.done' && event.jobId === opened.data.jobId);
+    const targetId = Object.keys(broker.snapshot?.targets ?? {})[0];
+    const started = await broker.invoke(request('export.run', { outputPath: 'exports/out.pptx', targetId }, broker.rev));
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const failed = await waitForEvent(events, (event) => event.type === 'job.failed' && event.jobId === started.data.jobId);
+    expect(failed.type).toBe('job.failed');
+    if (failed.type === 'job.failed') expect(failed.error.code).toBe('EXPORT_FAILED');
+  });
 });

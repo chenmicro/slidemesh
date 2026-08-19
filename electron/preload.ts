@@ -1,24 +1,13 @@
-import { ipcRenderer, contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron';
+import type { ApiRequest, ApiResponse, CoreEvent, Method } from '../src/core/api/types';
 
-// --------- Expose some API to the Renderer process ---------
-contextBridge.exposeInMainWorld('ipcRenderer', {
-  on(...args: Parameters<typeof ipcRenderer.on>) {
-    const [channel, listener] = args
-    return ipcRenderer.on(channel, (event, ...args) => listener(event, ...args))
+contextBridge.exposeInMainWorld('slidemesh', {
+  invoke<M extends Method>(request: ApiRequest<M>): Promise<ApiResponse<M>> {
+    return ipcRenderer.invoke('core:invoke', request) as Promise<ApiResponse<M>>;
   },
-  off(...args: Parameters<typeof ipcRenderer.off>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.off(channel, ...omit)
+  on(listener: (event: CoreEvent) => void): () => void {
+    const handler = (_event: Electron.IpcRendererEvent, event: CoreEvent): void => listener(event);
+    ipcRenderer.on('core:event', handler);
+    return () => ipcRenderer.removeListener('core:event', handler);
   },
-  send(...args: Parameters<typeof ipcRenderer.send>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.send(channel, ...omit)
-  },
-  invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
-    const [channel, ...omit] = args
-    return ipcRenderer.invoke(channel, ...omit)
-  },
-
-  // You can expose other APTs you need here.
-  // ...
-})
+});

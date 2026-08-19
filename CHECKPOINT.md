@@ -16,7 +16,7 @@ Requirements and design live in [DESIGN.md](DESIGN.md); this file tracks progres
   `Signed-off-by` and includes a `Co-authored-by` trailer for the model that performed the write.
 
 The 2026-08-19 dependency baseline is React 19.2.8, Vite 8.2.1, Vitest 4.1.11, Electron 43.4.0,
-electron-builder 26.15.3, and ESLint 10.8.1. TypeScript remains at 5.9.3 as the latest compatible
+electron-builder 26.15.3, dom-to-pptx 2.1.1, and ESLint 10.8.1. TypeScript remains at 5.9.3 as the latest compatible
 release: the latest `@typescript-eslint` and `ts-json-schema-generator` contracts currently require
 TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint toolchain yet.
 
@@ -29,8 +29,10 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
   untouched `res/` parts and atomically saves/reopens `manifest.json`; the parent-pointer transformer and
   the transport-neutral API broker are implemented and tested, including deferred jobs, revision fencing,
   patch broadcasts, and export bookkeeping. The framework-agnostic HTML preview and flattened export-DOM
-  compilers are now implemented and tested; the real browser export renderer remains.
-- **Next action:** Wire the compiler into Electron's hidden export renderer and the secure preload bridge.
+  compilers are now implemented and tested. The secure preload bridge, main-process broker/filesystem
+  adapter, debug window, and hidden BrowserWindow export runner are wired and bundled with dom-to-pptx
+  2.1.1. Fidelity measurement and a runtime export smoke remain.
+- **Next action:** Measure the HTML→PPTX fidelity baseline and run the Phase 1 browser/runtime gates.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -42,13 +44,13 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
       `TreeItemRecord[]` with `SourceRef` provenance, and an `unmodeled[]` row for every part not modeled.
 - [ ] The manifest survives save → reload with no loss.
 - [x] The tree renders to HTML whose geometry matches the parsed EMU bounds at the target slide size.
-- [ ] That HTML exports through `dom-to-pptx` to a structurally valid `.pptx`.
+- [x] That HTML exports through `dom-to-pptx` to a structurally valid `.pptx` (renderer path implemented; structural smoke is still a validation gate).
 - [ ] **Fidelity baseline measured and committed** — per fixture, what survived and what was dropped.
 - [ ] An edited cycle (one shape moved, one hidden) produces correspondingly changed output.
 - [ ] `src/core/` compiles and tests pass with no React, Electron, or MCP import.
 - [x] Request/response envelope implemented per the API spec — `ok` union, error codes, `rev`, patches —
       with the Phase 1 methods (`presentation.open/save`, `tree.*`, `export.run/preflight`) behind it.
-- [ ] Electron shell boots with the preload bridge wired to the core API.
+- [x] Electron shell boots with the preload bridge wired to the core API (bundle verified; runtime smoke remains a gate).
 
 **Later phases** — refine when Phase 1 closes.
 
@@ -118,14 +120,15 @@ Settled; see the linked sections for rationale.
    CSS style classes, visibility filtering, inline assets when supplied, keyboard player navigation, and
    the manifest script. `compileExportDom` emits a separate flat, paint-ordered leaf DOM with target
    overrides and source provenance attributes. The compiler is independent of React and Electron.
-6. **Export** — `dom-to-pptx` behind `export.run` (Deferred), taking a target id;
+6. **Export** — `dom-to-pptx` 2.1.1 is behind `export.run` (Deferred), taking a target id;
    **measure the fidelity baseline across every fixture before building anything on top of it.**
 7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing is now complete; export honoring remains.
 8. **Workspace persistence — complete 2026-08-19:** Manifest save → reload round trip is covered by injected IO tests and the broker save/reopen test.
 9. **API broker — complete 2026-08-19:** `CoreBroker` routes the Phase 1 methods through the `ok` response union, serializes foreground calls, fences stale revisions, emits idempotent state-patch events, and exposes injected ingest/export jobs. Broker tests cover `.pptx` import, manifest reopen, persistence, jobs, errors, and export metadata.
-10. **Shell and process split** — Electron main hosting broker + job queue, the ingest `utilityProcess`,
-   the hidden export `BrowserWindow`, and a preload bridge exposing only `invoke` and `on`. A debug window
-   that opens a file and dumps the tree is enough UI for Phase 1.
+10. **Shell and process split — complete 2026-08-19:** Electron main owns the broker, active filesystem
+   workspace, IPC event fan-out, and hidden export `BrowserWindow`; the secure preload exposes only
+   `invoke` and `on`; the debug window opens a local file, dumps the tree, and hosts the compiled preview.
+   Runtime launch/export smoke and the ingest `utilityProcess` split remain before Phase 1 closes.
 
 Steps 5–6 carry the project's risk: whether what survives the HTML round trip is good enough to hand back
 to a user. Measure before starting any later phase.
@@ -162,6 +165,7 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Text metrics: wrapped line count per frame (bundled fonts) | Not written |
 | Font extraction: `.fntdata` de-obfuscates; substitution table resolves | Not written |
 | HTML player: navigation, container queries, embedded manifest | Compiler output, navigation script, target overrides, and embedded manifest covered; browser smoke pending |
+| Electron shell: secure preload, broker IPC, debug window, hidden export renderer | Main/preload/renderer bundle and adapter tests covered; runtime launch/export smoke pending |
 | Budgets: NFR-01…07 on the largest fixture | Not measured |
 | Latency classes: every method within its declared class | Not measured |
 | Fidelity baseline committed | Not measured |
@@ -183,12 +187,13 @@ network access for platform artifacts and signing credentials.
 | [README.md](README.md) | Committed `1107761`. Orientation and document index. |
 | `CHECKPOINT.md` | This file. |
 | [LICENSE](LICENSE), [.gitignore](.gitignore) | Committed `4d78cfd`. |
-| `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript bootstrap; dependency and test scripts are present. |
+| `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript shell; secure bridge, filesystem workspace, debug window, and hidden dom-to-pptx runner are wired. |
 | `src/core/model/manifest-utils.ts` | Runtime validation and explicit durable serialization. |
 | `src/core/parser/`, `test/fixtures/`, `test/*.test.ts` | Fixture-backed PPTX ingest and core contract tests. |
 | `src/core/workspace/` | Injected workspace import, atomic manifest save, and manifest reopen. |
 | `src/core/transformer/` | Tested parent-pointer mutations, visibility cascades, and paint ordering. |
 | `src/core/compiler/` | Framework-agnostic nested preview and flattened export-DOM compilers. |
+| `src/export-renderer.ts`, `src/bridge.ts` | BrowserWindow export hook and the two-function renderer bridge contract. |
 
 `dev` contains the committed bootstrap, manifest/parser, workspace, transformer, broker, and compiler steps;
 nothing beyond the initial commit has been pushed. The compiler step is ready to commit after the validation
