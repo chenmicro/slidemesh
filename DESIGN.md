@@ -439,6 +439,14 @@ Both use the same `react-complex-tree` controller, and selection is shared. Node
 
 **The promise to the user is "export a redesigned deck," not an edited original** — stated plainly in the UI, with `contentLoss` and `blocking` ledger rows surfaced before the file is written.
 
+**The first real baseline has a concrete content-loss finding.** On 2026-08-19, the synthesized fixture
+exported through `dom-to-pptx` 2.1.1 in Chromium with 3 modeled leaves in and 2 reparsed leaves out: text
+had zero mismatches, matched geometry drift peaked at 136 EMU, and the image at source spid 4 was dropped.
+This is recorded in [`test/fidelity-baseline.json`](test/fidelity-baseline.json); it is a go/no-go input,
+not an acceptance threshold. Until an image-specific renderer fix or an own-emitter fallback closes it,
+`export.preflight` must treat the affected image path as actionable content loss rather than implying that
+the HTML round trip is complete.
+
 **Any user-set aspect ratio is supported.** Target slide size is an export parameter in EMU, defaulting to the source deck's. This is tractable precisely because the browser resolves layout for us. The target is recorded in the manifest — the same project may be exported at several ratios, and fidelity numbers only mean something against a stated target.
 
 ---

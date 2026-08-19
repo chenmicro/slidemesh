@@ -31,8 +31,10 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
   patch broadcasts, and export bookkeeping. The framework-agnostic HTML preview and flattened export-DOM
   compilers are now implemented and tested. The secure preload bridge, main-process broker/filesystem
   adapter, debug window, and hidden BrowserWindow export runner are wired and bundled with dom-to-pptx
-  2.1.1. Fidelity measurement and a runtime export smoke remain.
-- **Next action:** Measure the HTML→PPTX fidelity baseline and run the Phase 1 browser/runtime gates.
+  2.1.1. A real Chromium round trip now has a committed baseline; it exposes one image content-loss finding
+  that is recorded in DESIGN.md. The ingest `utilityProcess` split and Electron runtime smoke remain.
+- **Next action:** Close the image export loss or document the fallback decision, then finish the ingest
+  worker/runtime gates before Phase 1 review.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -120,8 +122,10 @@ Settled; see the linked sections for rationale.
    CSS style classes, visibility filtering, inline assets when supplied, keyboard player navigation, and
    the manifest script. `compileExportDom` emits a separate flat, paint-ordered leaf DOM with target
    overrides and source provenance attributes. The compiler is independent of React and Electron.
-6. **Export** — `dom-to-pptx` 2.1.1 is behind `export.run` (Deferred), taking a target id;
-   **measure the fidelity baseline across every fixture before building anything on top of it.**
+6. **Export — baseline complete 2026-08-19:** `dom-to-pptx` 2.1.1 is behind `export.run` (Deferred),
+   taking a target id. The synthesized Chromium round trip is committed: 3 leaves in, 2 out, 136 EMU
+   maximum matched drift, zero text mismatches, and source spid 4 (image) dropped. The image loss must be
+   fixed or explicitly resolved at the Phase 1 review before this path is treated as production-ready.
 7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing is now complete; export honoring remains.
 8. **Workspace persistence — complete 2026-08-19:** Manifest save → reload round trip is covered by injected IO tests and the broker save/reopen test.
 9. **API broker — complete 2026-08-19:** `CoreBroker` routes the Phase 1 methods through the `ok` response union, serializes foreground calls, fences stale revisions, emits idempotent state-patch events, and exposes injected ingest/export jobs. Broker tests cover `.pptx` import, manifest reopen, persistence, jobs, errors, and export metadata.
@@ -160,15 +164,15 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Tree invariants: single root, no cycles, parents resolve, sibling `order` unique | Covered by runtime validator and fixture test |
 | Order keys: `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | Covered by Vitest |
 | Isolation: `core` rejects React/Electron/MCP imports | Covered by Vitest |
-| Fidelity (Playwright): reparse own output, compare leaf geometry and content | Not written |
-| Structural smoke: headless LibreOffice over every export | Not written |
+| Fidelity (Playwright): reparse own output, compare leaf geometry and content | Synthesized fixture baseline committed and exact-regression checked; additional fixtures pending |
+| Structural smoke: headless LibreOffice over every export | Chromium export and own-ingest reparse covered; LibreOffice smoke pending |
 | Text metrics: wrapped line count per frame (bundled fonts) | Not written |
 | Font extraction: `.fntdata` de-obfuscates; substitution table resolves | Not written |
 | HTML player: navigation, container queries, embedded manifest | Compiler output, navigation script, target overrides, and embedded manifest covered; browser smoke pending |
 | Electron shell: secure preload, broker IPC, debug window, hidden export renderer | Main/preload/renderer bundle and adapter tests covered; runtime launch/export smoke pending |
 | Budgets: NFR-01…07 on the largest fixture | Not measured |
 | Latency classes: every method within its declared class | Not measured |
-| Fidelity baseline committed | Not measured |
+| Fidelity baseline committed | `test/fidelity-baseline.json`: 3 leaves in, 2 out, 136 EMU drift, 0 text mismatches, image spid 4 dropped |
 
 `pnpm run test`, `typecheck`, `lint`, and `generate:schema` pass. `vite build` produces the renderer,
 main, and preload bundles on the latest Vite/Electron stack. Full installer packaging may still require
@@ -178,7 +182,7 @@ network access for platform artifacts and signing credentials.
 
 | Path | Status |
 | :--- | :--- |
-| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 for modeled text/image payloads and sparse target overrides. |
+| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 for modeled text/image payloads, sparse target overrides, and the first image-loss baseline. |
 | [src/core/model/manifest.ts](src/core/model/manifest.ts) | Frozen schema contract, including modeled text/image payload fields. |
 | [src/core/model/order-key.ts](src/core/model/order-key.ts) | Implemented fractional order-key algebra and sibling compaction. |
 | [src/core/model/manifest.schema.json](src/core/model/manifest.schema.json) | Generated from `manifest.ts` by the build script. |
@@ -194,10 +198,11 @@ network access for platform artifacts and signing credentials.
 | `src/core/transformer/` | Tested parent-pointer mutations, visibility cascades, and paint ordering. |
 | `src/core/compiler/` | Framework-agnostic nested preview and flattened export-DOM compilers. |
 | `src/export-renderer.ts`, `src/bridge.ts` | BrowserWindow export hook and the two-function renderer bridge contract. |
+| `test/fidelity.test.ts`, `test/fidelity-baseline.json` | Opt-in Chromium export/reparse smoke and committed synthesized-deck baseline. |
 
-`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, broker, and compiler steps;
-nothing beyond the initial commit has been pushed. The compiler step is ready to commit after the validation
-commands recorded above.
+`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, broker, compiler, and shell
+steps; nothing beyond the initial commit has been pushed. The fidelity baseline step is ready to commit after
+the validation commands recorded above.
 
 ## Commit policy
 

@@ -1,0 +1,11 @@
+{
+  "fixture": "synthesized.pptx",
+  "targetId": "tg_source",
+  "writer": "dom-to-pptx",
+  "writerVersion": "2.1.1",
+  "shapesIn": 3,
+  "shapesOut": 2,
+  "maxPositionDriftEmu": 136,
+  "textMismatches": 0,
+  "droppedSpids": [4]
+}
