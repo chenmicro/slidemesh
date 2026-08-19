@@ -58,7 +58,8 @@ gate does not run in a normal test invocation.
 **Next action.** Work the corrections in the order given under *Corrections to existing
 implementation* — silent gates first, then contracts, then correctness, then internals. Do not begin
 Phase 2 on top of the current broker: the session restructure (C-04) changes the shape every later
-phase builds on.
+phase builds on. **Ask the user for a real `.pptx`** when work resumes — the Phase 1 exercise below
+needs one, and nothing else answers the open `spid` question.
 
 ## Review 2026-08-19 — findings
 
@@ -86,6 +87,7 @@ Verification column records how the finding was established.
 | R-17 | `ExportRecord.fidelity` is never written. Design §13 now defers this to Phase 4 with the CI gate as the interim control — no longer a defect, tracked as scope. | Read `runBrowserExport` |
 | R-18 | The repository layout does not match design §11's role table; `src/` mixes core with renderer code, so the isolation gate can only be a text regex. | Read tree |
 | R-19 | `presentationSlides` contains a dead ternary whose branches are identical. | Read parser |
+| R-20 | `SourceRef.z` records declared order across all shapes, but authored `data.z` is set to the index among *modeled* shapes only — design §5.4 says authored `z` is seeded from `source`. Sibling order is preserved today; it bites when an unmodeled shape sits between two modeled ones and anything compares the two, such as reset-to-original or a fidelity check. | Read `parseShapeTree` |
 
 **Not defects, recorded for completeness.** The API returns model records directly, so the manifest
 schema is part of the wire contract; design §9 records this as a deliberate ARCH-03 exception with the
@@ -104,6 +106,8 @@ in Phase 2 starts before C-04 lands**, because the session shape is what every l
 | C-01 | Fidelity test provisions its own browser through Playwright and the bundled font set; delete the `skipIf` guard and the hardcoded Chrome path. A missing browser fails the run. | TEST-01, R-09 |
 | C-02 | Baseline assertions become bounds (`toBeLessThanOrEqual`) for drift and mismatch counts; exact equality only for counts that are themselves the contract, such as dropped `spid`s being empty. | TEST-01, R-09 |
 | C-03 | Add a player gate that asserts rendered behaviour rather than markup: exactly one slide visible, navigation advances it, a multi-line frame wraps. This is the test that would have caught R-01. | §12, R-01 |
+| C-23 | Provision LibreOffice in CI and write the structural smoke over every export. Decided 2026-08-19 in preference to dropping the gate: a permanent "not written" row is the decay TEST-01 exists to prevent. | TEST-01, §12 |
+| C-24 | Minimal budget harness: synthesize a 60-slide deck by repetition, time ingest and compile, record the numbers here. Needed before C-20 and C-21, which are otherwise speculative restructures. | NFR-02, NFR-05, R-12, R-13 |
 
 ### Stage 1 — contracts (cheap now, expensive after v1)
 
@@ -128,6 +132,7 @@ in Phase 2 starts before C-04 lands**, because the session shape is what every l
 | C-15 | Import clears `res/` before writing, or writes into a fresh directory. | §5.1, R-14 |
 | C-16 | Part roles describe what actually happened; `.rels` parts are not relabelled to silence the ledger, and `kind` is specific where the content type says so. | §5.3, R-15 |
 | C-17 | `textFromBody` emits `a:br` in document order. Fix the dead ternary in `presentationSlides` while there. | R-16, R-19 |
+| C-25 | Seed authored `z` from `source.z` rather than from the modeled-item index, so the two agree on a slide containing unmodeled shapes. | §5.4, R-20 |
 
 ### Stage 3 — output shape and internals
 
@@ -145,7 +150,10 @@ in Phase 2 starts before C-04 lands**, because the session shape is what every l
 
 - [ ] A real `.pptx` unzips into a workspace and produces a valid `manifest.json`: full part inventory,
       `TreeItemRecord[]` with `SourceRef` provenance, and an `unmodeled[]` row for every part not
-      modeled. *(Synthesized fixtures only so far; no real deck has been ingested.)*
+      modeled. **This is an exercise, not a CI gate** (decided 2026-08-19): the deck is supplied by the
+      user, stays out of the repository, and the run asserts only that nothing crashes, the ledger
+      accounts for every part, and every `spid` is unique within its slide. Synthesized fixtures remain
+      the committed gates, so TEST-01 is not bent. *Ask the user for the deck when work resumes.*
 - [x] The manifest survives save → reload with no loss. *(Injected-IO round trip plus broker
       save/reopen.)*
 - [x] The tree renders to HTML whose geometry matches the parsed EMU bounds at the target slide size.
@@ -217,6 +225,7 @@ says so.
 | MCP adapter over the stabilized core API | Exposes only the methods the binding matrix declares (C-10); protocol churn confined to `src/adapters/mcp/` |
 | `ExportRecord.fidelity` written per export (R-17) | Reparse-and-compare moved out of the test into the export path; drift across Electron upgrades becomes visible as a regression (design §13) |
 | Freeze | Schema, envelope, error vocabulary, and HTML output shape freeze at v1; `schemaVersion` discipline and `ext` preservation take effect from that point (design §5.10) |
+| **`dom-to-pptx` go/no-go**, deferred here 2026-08-19 | Decided on numbers measured with fonts in place and more than one fixture. A decision taken on one synthesized slide without font handling is a coin flip, and the HTML path never depended on it |
 | Packaging and distribution | electron-builder installers; signing credentials and platform artifacts need network access |
 
 **Done when** an agent can reorganize a deck through MCP and the result is indistinguishable from the
@@ -235,7 +244,7 @@ does not have to be re-derived.
 | Emitting one slide copy per target instead of container queries | Never, unless `@container` proves unusable in practice; it multiplies the file and still needs a selection mechanism. |
 | Re-embedding fonts into exported `.pptx` | Out of scope for v1; carries licensing questions (design §8). |
 | Reading the manifest back out of exported HTML | The round trip is wanted by a user; emitting it already costs nothing. |
-| Own OOXML emitter / hybrid surgical writer | The Phase 1 go/no-go on `dom-to-pptx` comes out against it. `SourceRef.xmlByteRange` is captured at ingest to keep this reachable. |
+| Own OOXML emitter / hybrid surgical writer | The Phase 4 go/no-go on `dom-to-pptx` comes out against it. `SourceRef.xmlByteRange` is captured at ingest to keep this reachable. |
 
 ## Validation gates
 
@@ -320,5 +329,19 @@ Still open:
   real deck answers this.
 - Where text-frame fidelity lands — runs, autofit, and paragraph properties are the most detailed part
   of the model and the likeliest source of `cosmetic` loss rows.
-- Whether the `dom-to-pptx` write path survives the Phase 1 go/no-go. The HTML path does not depend on
-  it (design §7), so the decision no longer blocks the player.
+- Whether the `dom-to-pptx` write path survives the go/no-go, now deferred to Phase 4. The HTML path
+  does not depend on it (design §7), so the decision blocks nothing before then.
+- **Where FR-18 (fonts) is scheduled.** It is Must-priority and the largest stated fidelity risk, and
+  it currently sits in no phase. Scheduling waits on the two questions below, raised 2026-08-19.
+- **What happens when a deck's font is absent from the environment.** Design §8 specifies
+  embedded → installed → metric-compatible substitute → browser fallback, but nothing ships the
+  substitutes: without Carlito, Caladea, and Liberation on the machine, deliberate substitution
+  degrades to browser fallback, which is what the table exists to prevent. The open decision is
+  whether to bundle those faces with the application rather than only with the tests — all three are
+  redistributable under OFL or GPL with font exception.
+- **What happens when an embedded font is not in a web format.** TTF and OTF load directly through
+  `@font-face`, so no conversion is needed for preview or export, and `woff2` matters only for the
+  size of the HTML output (C-18). Undecodable and legacy formats fall through to substitution and a
+  `cosmetic` ledger row. Two details to settle with it: embedded fonts are usually subsetted to the
+  glyphs in use, which is harmless only while v1 has no text editing; and the OS/2 `fsType` bit can
+  mark a font print-or-preview-only, which bears on re-embedding rather than rendering.
