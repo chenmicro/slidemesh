@@ -4,8 +4,8 @@
   "writer": "dom-to-pptx",
   "writerVersion": "2.1.1",
   "shapesIn": 3,
-  "shapesOut": 2,
-  "maxPositionDriftEmu": 136,
+  "shapesOut": 3,
+  "maxPositionDriftEmu": 148,
   "textMismatches": 0,
-  "droppedSpids": [4]
+  "droppedSpids": []
 }

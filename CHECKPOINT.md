@@ -31,10 +31,11 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
   patch broadcasts, and export bookkeeping. The framework-agnostic HTML preview and flattened export-DOM
   compilers are now implemented and tested. The secure preload bridge, main-process broker/filesystem
   adapter, debug window, and hidden BrowserWindow export runner are wired and bundled with dom-to-pptx
-  2.1.1. A real Chromium round trip now has a committed baseline; it exposes one image content-loss finding
-  that is recorded in DESIGN.md. The ingest `utilityProcess` split and Electron runtime smoke remain.
-- **Next action:** Close the image export loss or document the fallback decision, then finish the ingest
-  worker/runtime gates before Phase 1 review.
+  2.1.1. A real Chromium round trip now has a committed baseline; its first image-loss result exposed an
+  invalid fixture placeholder, which was corrected to a valid 1×1 PNG before recording the final numbers.
+  The ingest `utilityProcess` split and Electron runtime smoke remain.
+- **Next action:** Finish the ingest worker/runtime gates before Phase 1 review, then expand the fidelity
+  matrix to real image formats and additional fixtures.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -123,9 +124,9 @@ Settled; see the linked sections for rationale.
    the manifest script. `compileExportDom` emits a separate flat, paint-ordered leaf DOM with target
    overrides and source provenance attributes. The compiler is independent of React and Electron.
 6. **Export — baseline complete 2026-08-19:** `dom-to-pptx` 2.1.1 is behind `export.run` (Deferred),
-   taking a target id. The synthesized Chromium round trip is committed: 3 leaves in, 2 out, 136 EMU
-   maximum matched drift, zero text mismatches, and source spid 4 (image) dropped. The image loss must be
-   fixed or explicitly resolved at the Phase 1 review before this path is treated as production-ready.
+   taking a target id. The corrected synthesized Chromium round trip is committed: 3 leaves in, 3 out,
+   148 EMU maximum matched drift, zero text mismatches, and no dropped source spids. The initial image loss
+   was traced to an invalid fixture placeholder; real image-format coverage remains.
 7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing is now complete; export honoring remains.
 8. **Workspace persistence — complete 2026-08-19:** Manifest save → reload round trip is covered by injected IO tests and the broker save/reopen test.
 9. **API broker — complete 2026-08-19:** `CoreBroker` routes the Phase 1 methods through the `ok` response union, serializes foreground calls, fences stale revisions, emits idempotent state-patch events, and exposes injected ingest/export jobs. Broker tests cover `.pptx` import, manifest reopen, persistence, jobs, errors, and export metadata.
@@ -172,7 +173,7 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Electron shell: secure preload, broker IPC, debug window, hidden export renderer | Main/preload/renderer bundle and adapter tests covered; runtime launch/export smoke pending |
 | Budgets: NFR-01…07 on the largest fixture | Not measured |
 | Latency classes: every method within its declared class | Not measured |
-| Fidelity baseline committed | `test/fidelity-baseline.json`: 3 leaves in, 2 out, 136 EMU drift, 0 text mismatches, image spid 4 dropped |
+| Fidelity baseline committed | `test/fidelity-baseline.json`: 3 leaves in, 3 out, 148 EMU drift, 0 text mismatches, no dropped spids |
 
 `pnpm run test`, `typecheck`, `lint`, and `generate:schema` pass. `vite build` produces the renderer,
 main, and preload bundles on the latest Vite/Electron stack. Full installer packaging may still require
@@ -182,7 +183,7 @@ network access for platform artifacts and signing credentials.
 
 | Path | Status |
 | :--- | :--- |
-| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 for modeled text/image payloads, sparse target overrides, and the first image-loss baseline. |
+| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 for modeled text/image payloads, sparse target overrides, and the corrected image baseline. |
 | [src/core/model/manifest.ts](src/core/model/manifest.ts) | Frozen schema contract, including modeled text/image payload fields. |
 | [src/core/model/order-key.ts](src/core/model/order-key.ts) | Implemented fractional order-key algebra and sibling compaction. |
 | [src/core/model/manifest.schema.json](src/core/model/manifest.schema.json) | Generated from `manifest.ts` by the build script. |
