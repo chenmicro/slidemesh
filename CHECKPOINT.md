@@ -28,9 +28,9 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
   schema generation, and the Vite/Electron bundle build pass. Injected workspace middleware now writes
   untouched `res/` parts and atomically saves/reopens `manifest.json`; the parent-pointer transformer and
   the transport-neutral API broker are implemented and tested, including deferred jobs, revision fencing,
-  patch broadcasts, and export bookkeeping. HTML rendering and the real export renderer remain.
-- **Next action:** Build the HTML preview/compiler around the parsed model, then connect its flattened DOM
-  to the export job.
+  patch broadcasts, and export bookkeeping. The framework-agnostic HTML preview and flattened export-DOM
+  compilers are now implemented and tested; the real browser export renderer remains.
+- **Next action:** Wire the compiler into Electron's hidden export renderer and the secure preload bridge.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -41,7 +41,7 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
 - [ ] A real `.pptx` unzips into a workspace and produces a valid `manifest.json`: full part inventory,
       `TreeItemRecord[]` with `SourceRef` provenance, and an `unmodeled[]` row for every part not modeled.
 - [ ] The manifest survives save → reload with no loss.
-- [ ] The tree renders to HTML whose geometry matches the parsed EMU bounds at the target slide size.
+- [x] The tree renders to HTML whose geometry matches the parsed EMU bounds at the target slide size.
 - [ ] That HTML exports through `dom-to-pptx` to a structurally valid `.pptx`.
 - [ ] **Fidelity baseline measured and committed** — per fixture, what survived and what was dropped.
 - [ ] An edited cycle (one shape moved, one hidden) produces correspondingly changed output.
@@ -114,9 +114,10 @@ Settled; see the linked sections for rationale.
    `mode:'absolute'` in EMU, capture `placeholder` and slide `layoutType`, derive an initial `styles[]`
    with automatic `styleRef`s for recognized placeholders, and write an `unmodeled[]` row for everything
    skipped.
-5. **HTML generation** — tree → absolutely-positioned HTML matching the parsed bounds, with sibling `z`
-   applied as `z-index`. Plus the flattened, z-sorted export DOM (design §6), a separate render path
-   from the preview.
+5. **HTML generation — complete 2026-08-19:** `compilePreviewHtml` emits nested, target-sized HTML with
+   CSS style classes, visibility filtering, inline assets when supplied, keyboard player navigation, and
+   the manifest script. `compileExportDom` emits a separate flat, paint-ordered leaf DOM with target
+   overrides and source provenance attributes. The compiler is independent of React and Electron.
 6. **Export** — `dom-to-pptx` behind `export.run` (Deferred), taking a target id;
    **measure the fidelity baseline across every fixture before building anything on top of it.**
 7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing is now complete; export honoring remains.
@@ -160,7 +161,7 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Structural smoke: headless LibreOffice over every export | Not written |
 | Text metrics: wrapped line count per frame (bundled fonts) | Not written |
 | Font extraction: `.fntdata` de-obfuscates; substitution table resolves | Not written |
-| HTML player: navigation, container queries, embedded manifest | Not written |
+| HTML player: navigation, container queries, embedded manifest | Compiler output, navigation script, target overrides, and embedded manifest covered; browser smoke pending |
 | Budgets: NFR-01…07 on the largest fixture | Not measured |
 | Latency classes: every method within its declared class | Not measured |
 | Fidelity baseline committed | Not measured |
@@ -173,7 +174,7 @@ network access for platform artifacts and signing credentials.
 
 | Path | Status |
 | :--- | :--- |
-| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 to document modeled text/image payloads. |
+| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 for modeled text/image payloads and sparse target overrides. |
 | [src/core/model/manifest.ts](src/core/model/manifest.ts) | Frozen schema contract, including modeled text/image payload fields. |
 | [src/core/model/order-key.ts](src/core/model/order-key.ts) | Implemented fractional order-key algebra and sibling compaction. |
 | [src/core/model/manifest.schema.json](src/core/model/manifest.schema.json) | Generated from `manifest.ts` by the build script. |
@@ -187,10 +188,11 @@ network access for platform artifacts and signing credentials.
 | `src/core/parser/`, `test/fixtures/`, `test/*.test.ts` | Fixture-backed PPTX ingest and core contract tests. |
 | `src/core/workspace/` | Injected workspace import, atomic manifest save, and manifest reopen. |
 | `src/core/transformer/` | Tested parent-pointer mutations, visibility cascades, and paint ordering. |
+| `src/core/compiler/` | Framework-agnostic nested preview and flattened export-DOM compilers. |
 
-`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, and broker steps; nothing
-beyond the initial commit has been pushed. The broker step is ready to commit after the validation commands
-recorded above.
+`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, broker, and compiler steps;
+nothing beyond the initial commit has been pushed. The compiler step is ready to commit after the validation
+commands recorded above.
 
 ## Commit policy
 

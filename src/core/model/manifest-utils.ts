@@ -94,13 +94,16 @@ function checkSource(issues: ManifestIssue[], path: string, value: unknown, part
   }
 }
 
-function checkLayout(issues: ManifestIssue[], path: string, value: unknown): void {
+function checkLayout(issues: ManifestIssue[], path: string, value: unknown, requireMode = true): void {
   if (!isRecord(value)) {
     issues.push({ path, message: 'must be an object' });
     return;
   }
-  if (value.mode !== 'absolute' && value.mode !== 'flow') {
+  if (requireMode && value.mode !== 'absolute' && value.mode !== 'flow') {
     issues.push({ path: `${path}.mode`, message: 'must be absolute or flow' });
+  }
+  if (!requireMode && value.mode !== undefined && value.mode !== 'absolute' && value.mode !== 'flow') {
+    issues.push({ path: `${path}.mode`, message: 'must be absolute or flow when present' });
   }
 }
 
@@ -148,7 +151,7 @@ function checkNode(issues: ManifestIssue[], path: string, value: unknown, partPa
         if (!targetIds.has(targetId)) {
           issues.push({ path: `${path}.overrides.${targetId}`, message: 'must reference a known target' });
         }
-        checkLayout(issues, `${path}.overrides.${targetId}`, value.overrides[targetId]);
+        checkLayout(issues, `${path}.overrides.${targetId}`, value.overrides[targetId], false);
       }
     }
   }

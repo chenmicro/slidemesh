@@ -45,6 +45,7 @@
           "type": "object"
         },
         "outputPath": {
+          "description": "Output location relative to the workspace directory; never an absolute path.",
           "type": "string"
         },
         "targetId": {

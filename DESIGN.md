@@ -366,7 +366,7 @@ unrecognized media metadata remain eligible for loss-ledger rows and extension d
 
 `targets` is a map of `{ label, cx, cy }` keyed by a stable id that per-ratio overrides attach to.
 
-**One rule set, sparse overrides.** A node's `layout` is authored to work at any ratio; `overrides[targetId]` stores only the properties that genuinely differ. A target absent from the map inherits `layout` unchanged, which should be the common case. This keeps the manifest small and gives one place to edit, rather than N full copies drifting apart.
+**One rule set, sparse overrides.** A node's `layout` is authored to work at any ratio; `overrides[targetId]` stores only the properties that genuinely differ and may omit `mode` when it is not the changed property. A target absent from the map inherits `layout` unchanged, which should be the common case. This keeps the manifest small and gives one place to edit, rather than N full copies drifting apart.
 
 ### 5.6 Containers are virtual, and there is always a root
 
