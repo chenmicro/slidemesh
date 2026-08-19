@@ -1,223 +1,301 @@
-# SlideMesh — Checkpoint 001
+# SlideMesh — Checkpoint 002
 
 **Date:** 2026-08-19 · **Branch:** `dev` · **Phase 1 of 4: Essential components**
 
-Requirements and design live in [DESIGN.md](DESIGN.md); this file tracks progress only.
+Supersedes checkpoint 001, rewritten after the 2026-08-19 design and code review.
+
+Requirements and design are in [DESIGN.md](DESIGN.md); house rules are in
+[doc/conventions.md](doc/conventions.md). **This file holds progress only, and depends on those two —
+never the reverse.** Design decisions are made there and cited here; measurements, statuses, and
+corrections are made here and never restated there.
 
 ## Execution policy
 
-- Keep this checkpoint current as work advances; each completed plan step records what changed and what
+- Keep this checkpoint current as work advances; each completed step records what changed and what
   remains before the next step starts.
 - When implementation exposes a design omission or contradiction, update [DESIGN.md](DESIGN.md) in the
-  same step before committing the correction.
-- Use the latest package releases. If a latest release has an incompatible peer contract, keep the latest
-  compatible release only for that dependency and record the exception here before committing.
+  same step before committing the correction. When it exposes a general rule, propose it for
+  [doc/conventions.md](doc/conventions.md); points there are added, modified, or deleted only on
+  explicit confirmation.
+- Use the latest package releases. If a latest release has an incompatible peer contract, keep the
+  latest compatible release only for that dependency and record the exception here before committing.
 - Commit each completed step separately. Every commit uses the active Git author identity for
   `Signed-off-by` and includes a `Co-authored-by` trailer for the model that performed the write.
 
 The 2026-08-19 dependency baseline is React 19.2.8, Vite 8.2.1, Vitest 4.1.11, Electron 43.4.0,
-electron-builder 26.15.3, dom-to-pptx 2.1.1, and ESLint 10.8.1. TypeScript remains at 5.9.3 as the latest compatible
-release: the latest `@typescript-eslint` and `ts-json-schema-generator` contracts currently require
-TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint toolchain yet.
+electron-builder 26.15.3, dom-to-pptx 2.1.1, and ESLint 10.8.1. TypeScript remains at 5.9.3 as the
+latest compatible release: the latest `@typescript-eslint` and `ts-json-schema-generator` contracts
+currently require TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint
+toolchain yet.
+
+## Stability window
+
+Per design §5.10 and CONTRACT-01: **the manifest schema, the API envelope, the error vocabulary, and
+the exported HTML are provisional through Phase 4.** There is no partial release, so nothing outside
+this repository consumes them, and nothing may be labelled frozen before v1.
+
+- `schemaVersion` stays `1` and is not bumped for breaking changes before v1.
+- **No migration code is written.** A workspace on an outdated shape is rebuilt by re-importing its
+  source deck (CONTRACT-02). Dogfooding workspaces are disposable by policy.
+- Provisional means current and changed with cause, not undecided. A change still gets recorded here.
+- The cost of a pre-freeze change is not zero — it scales with the code already built on the old
+  shape. Contract-shaped decisions are therefore still sequenced early, for internal rework rather
+  than external breakage.
 
 ## Resume here
 
-- **Current state:** The Electron/Vite React TypeScript shell and framework-agnostic manifest/API
-  foundation are committed. A fixture-backed PPTX parser now inventories parts, preserves sibling z,
-  records provenance, models text/images, and ledgers unsupported content; core tests, typecheck, lint,
-  schema generation, and the Vite/Electron bundle build pass. Injected workspace middleware now writes
-  untouched `res/` parts and atomically saves/reopens `manifest.json`; the parent-pointer transformer and
-  the transport-neutral API broker are implemented and tested, including deferred jobs, revision fencing,
-  patch broadcasts, and export bookkeeping. The framework-agnostic HTML preview and flattened export-DOM
-  compilers are now implemented and tested. The secure preload bridge, main-process broker/filesystem
-  adapter, debug window, and hidden BrowserWindow export runner are wired and bundled with dom-to-pptx
-  2.1.1. A real Chromium round trip now has a committed baseline; its first image-loss result exposed an
-  invalid fixture placeholder, which was corrected to a valid 1×1 PNG before recording the final numbers.
-  PPTX parsing now runs in a bundled Electron `utilityProcess`; the main process remains the only
-  manifest/resource writer. Electron runtime launch/export smoke remains.
-- **Next action:** Run the Electron runtime gates before Phase 1 review, then expand the fidelity matrix
-  to real image formats and additional fixtures.
-- **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
-  is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
+**Current state.** The Electron/Vite React TypeScript shell, the framework-agnostic core (manifest,
+order keys, parser, transformer, compiler, broker, workspace), the secure preload bridge, the
+main-process adapter, the hidden export `BrowserWindow`, and the `utilityProcess` ingest split are all
+committed. `pnpm run test` passes 19 tests with 1 skipped; typecheck, lint, schema generation, and the
+Vite/Electron bundle build pass.
+
+A design and code review on 2026-08-19 read the whole implementation against DESIGN.md and produced
+the findings below. **Several claims in checkpoint 001 were wrong and are corrected here** — most
+importantly, the Electron bridge has never run, the HTML player has never worked, and the fidelity
+gate does not run in a normal test invocation.
+
+**Next action.** Work the corrections in the order given under *Corrections to existing
+implementation* — silent gates first, then contracts, then correctness, then internals. Do not begin
+Phase 2 on top of the current broker: the session restructure (C-04) changes the shape every later
+phase builds on.
+
+## Review 2026-08-19 — findings
+
+Ranked by severity. Every row is a defect in the implementation, not in the design, unless noted.
+Verification column records how the finding was established.
+
+| # | Finding | Verification |
+| :--- | :--- | :--- |
+| R-01 | The base stylesheet targets `.sm-slide`, `.sm-text`, `.sm-image`; the emitter produces hashed names (`sm-root_95igqt`). The player script finds zero slides, no slide is ever hidden, and `white-space: pre-wrap` never applies to text in preview or export. | Compiled the fixture and inspected emitted classes |
+| R-02 | Deferred jobs run outside the queue: a completing ingest overwrites a manifest mutated meanwhile and resets `rev` to 0; `export.run` bumps `rev` with no patch broadcast; two opens race. | Read `CoreBroker.invoke`/`enqueueJob` |
+| R-03 | `rev` resets per document while `RequestMeta.workspaceId` is declared, documented, and never read — a token from the previous deck can validate against the current one. | Read broker + `grep workspaceId` |
+| R-04 | `placeholderOf` searches descendants, so a `p:grpSp` inherits its child's `p:ph` and gets a placeholder plus a `styleRef`. Corrupts the scoping that batch editing depends on (design §5.8). | Emitted classes show the style on the group |
+| R-05 | Group child coordinate spaces (`a:chOff`/`a:chExt`) are ignored and unledgered. Design §5.2 now states bounds are slide-absolute; ingest does not resolve the nesting. | Read `sourceBounds`; fixture omits `chOff`, so nothing catches it |
+| R-06 | `validateManifest` never checks `unmodeled`, which the serializer maps over: a manifest missing the key validates clean and throws at save. | Read validator + serializer |
+| R-07 | The parser throws bare `Error`, so corrupt/encrypted decks surface as `IO_ERROR` or `INTERNAL` rather than `PARSE_ERROR` (design §3.5). | Read `ingestPptx` + `errorCodeFor` |
+| R-08 | The preload is emitted as `preload.mjs` with CommonJS content and loaded into a `sandbox: true` renderer. `window.slidemesh` will be undefined; the bridge has never run. | Inspected `dist-electron/preload.mjs` |
+| R-09 | The fidelity gate is `it.skipIf(!process.env.SLIDEMESH_FIDELITY_SERVER)` with a hardcoded Chrome path, so it skips in every normal run; its baseline asserts exact equality on a drift value. | Test run reports 1 skipped |
+| R-10 | Export returns the `.pptx` as base64 from `executeJavaScript`, and the ingest worker structured-clones the whole archive back to main. | Read `runBrowserExport`, `IngestWorker` |
+| R-11 | `presentation.open`'s `workspacePath` is ignored; the host mutates `activeWorkspace.setRoot()` outside the queue instead. No other binding can open anything. | Read broker + `configureWorkspace` |
+| R-12 | Compile is roughly O(slides² × nodes): `geometryFor`, `visibleIndex`, and `paintRankIndex` are rebuilt per slide over the whole tree, and `childrenOf` filters the full tree per call. Reasoned, not measured. | Read compiler |
+| R-13 | Ingest is superlinear per slide: `elementByteRange` rescans and re-encodes the slide XML per shape, each slide is parsed twice, part hashing is serial. Reasoned, not measured. | Read parser |
+| R-14 | `res/` is never cleaned on re-import, so a reused workspace directory keeps orphaned parts from the previous deck. | Read `persistPptxToWorkspace` |
+| R-15 | Every `.rels` part is marked `modeled` so it stops needing a ledger row — the assertion was moved rather than satisfied (design §5.3). | Read `ingestPptx` tail |
+| R-16 | `textFromBody` appends all `a:br` newlines after the runs instead of in place, so multi-line frames come out with breaks bunched at the end. | Read parser |
+| R-17 | `ExportRecord.fidelity` is never written. Design §13 now defers this to Phase 4 with the CI gate as the interim control — no longer a defect, tracked as scope. | Read `runBrowserExport` |
+| R-18 | The repository layout does not match design §11's role table; `src/` mixes core with renderer code, so the isolation gate can only be a text regex. | Read tree |
+| R-19 | `presentationSlides` contains a dead ternary whose branches are identical. | Read parser |
+
+**Not defects, recorded for completeness.** The API returns model records directly, so the manifest
+schema is part of the wire contract; design §9 records this as a deliberate ARCH-03 exception with the
+trigger for revisiting it. Cancellation, coalescing, and queue backpressure are designed (§10.2) and
+unimplemented — they are Phase 2 work, listed there rather than as findings.
+
+## Corrections to existing implementation
+
+The order is the work order. Each correction names the rule or design section it satisfies. **Nothing
+in Phase 2 starts before C-04 lands**, because the session shape is what every later phase builds on.
+
+### Stage 0 — make the gates loud (do first)
+
+| Id | Change | Satisfies |
+| :--- | :--- | :--- |
+| C-01 | Fidelity test provisions its own browser through Playwright and the bundled font set; delete the `skipIf` guard and the hardcoded Chrome path. A missing browser fails the run. | TEST-01, R-09 |
+| C-02 | Baseline assertions become bounds (`toBeLessThanOrEqual`) for drift and mismatch counts; exact equality only for counts that are themselves the contract, such as dropped `spid`s being empty. | TEST-01, R-09 |
+| C-03 | Add a player gate that asserts rendered behaviour rather than markup: exactly one slide visible, navigation advances it, a multi-line frame wraps. This is the test that would have caught R-01. | §12, R-01 |
+
+### Stage 1 — contracts (cheap now, expensive after v1)
+
+| Id | Change | Satisfies |
+| :--- | :--- | :--- |
+| C-04 | Model an open document as a value: `Session { id, manifest, rev, io }`. One commit path for every mutation; `rev` monotonic for the process lifetime and never reset on open; `workspaceId` minted at open, returned in `job.done`, stamped on every response and event, and rejected on mismatch. | ASYNC-01, ASYNC-03, R-02, R-03 |
+| C-05 | A job's long phase runs off the queue; its commit re-enters the queue and revalidates the revision it began from. Applies to ingest and export alike. | ASYNC-02, R-02 |
+| C-06 | Every `rev` advance publishes its patch in the same step, including `lastExport`. | ASYNC-01, R-02 |
+| C-07 | Broker takes a `WorkspaceIO` **factory** and resolves it from `workspacePath` per `presentation.open`; the host stops calling `setRoot()` beside `invoke`. | API-02, R-11 |
+| C-08 | Parser raises a typed parse failure; the broker maps it to `PARSE_ERROR` with remediation. Corrupt, truncated, and encrypted archives all land there. | API-03, R-07 |
+| C-09 | Ingest resolves `a:chOff`/`a:chExt` once and stores slide-absolute EMU, retaining the declared child-space values. Add a fixture whose group actually uses a child space — the current one does not. | §5.2, R-05 |
+| C-10 | Declare the binding matrix in the API spec: which methods each of Electron IPC, MCP, and CLI exposes. | API-01, API-04 |
+
+### Stage 2 — correctness
+
+| Id | Change | Satisfies |
+| :--- | :--- | :--- |
+| C-11 | One class vocabulary shared by emitter and stylesheet: structural classes are literal constants imported by both; only style-entry classes are derived, through a single exported function. | WEB-01, R-01 |
+| C-12 | Preload is emitted as CommonJS (`.cjs` or a CJS-format `.js`) and the main process points at it. Then run the GUI smoke that has never run. | §10.5, R-08 |
+| C-13 | `placeholderOf` reads the direct `p:nvSpPr/p:nvPr/p:ph` path instead of searching descendants. | §5.8, R-04 |
+| C-14 | Generate the manifest validator from `manifest.schema.json` rather than hand-writing a second copy; `unmodeled` and every other persisted array are covered by construction. | DATA-01, R-06 |
+| C-15 | Import clears `res/` before writing, or writes into a fresh directory. | §5.1, R-14 |
+| C-16 | Part roles describe what actually happened; `.rels` parts are not relabelled to silence the ledger, and `kind` is specific where the content type says so. | §5.3, R-15 |
+| C-17 | `textFromBody` emits `a:br` in document order. Fix the dead ternary in `presentationSlides` while there. | R-16, R-19 |
+
+### Stage 3 — output shape and internals
+
+| Id | Change | Satisfies |
+| :--- | :--- | :--- |
+| C-18 | HTML export writes a folder by default (`deck.html` + `assets/`), inlines only assets under threshold, always inlines subset `woff2` fonts, emits `loading="lazy"` with intrinsic dimensions, and attaches media only for the current slide and its neighbours. Single-file mode becomes an explicit option that reports estimated size. | WEB-02, §7 |
+| C-19 | Ingest worker writes `res/` itself and returns only the manifest; the export renderer returns an `ArrayBuffer` over a port instead of base64 through `executeJavaScript`. | ARCH-02, R-10 |
+| C-20 | Introduce a prepared document view built once per load — children index, visibility, paint order, slide index — and pass it to the compiler instead of rebuilding per slide. **Measure before and after**; a restructure justified by performance needs a number. | §5.4, R-12 |
+| C-21 | Ingest: single ordered parse per slide, byte ranges computed in one pass, part hashing concurrent. Measure against NFR-02 first. | R-13 |
+| C-22 | Move the tree to design §11's role layout and add the lint rule enforcing each directory's import set. Mechanical, no external contract, do it at a quiet moment. | ARCH-01, R-18 |
 
 ## Definition of done
 
 **Phase 1** — the ingest → middleware → HTML → export spine, plus a debug window. No product UI.
 
 - [ ] A real `.pptx` unzips into a workspace and produces a valid `manifest.json`: full part inventory,
-      `TreeItemRecord[]` with `SourceRef` provenance, and an `unmodeled[]` row for every part not modeled.
-- [ ] The manifest survives save → reload with no loss.
+      `TreeItemRecord[]` with `SourceRef` provenance, and an `unmodeled[]` row for every part not
+      modeled. *(Synthesized fixtures only so far; no real deck has been ingested.)*
+- [x] The manifest survives save → reload with no loss. *(Injected-IO round trip plus broker
+      save/reopen.)*
 - [x] The tree renders to HTML whose geometry matches the parsed EMU bounds at the target slide size.
-- [x] That HTML exports through `dom-to-pptx` to a structurally valid `.pptx` (renderer path implemented; structural smoke is still a validation gate).
+- [ ] The HTML player works: one slide visible at a time, navigation advances it, text wraps.
+      *(Blocked by R-01; gate C-03 does not exist yet.)*
+- [x] That HTML exports through `dom-to-pptx` to a structurally valid `.pptx`. *(Renderer path
+      implemented; LibreOffice structural smoke still pending.)*
 - [x] **Fidelity baseline measured and committed** — per fixture, what survived and what was dropped.
+      *(Numbers below; the gate that reproduces them still skips — C-01.)*
 - [ ] An edited cycle (one shape moved, one hidden) produces correspondingly changed output.
-- [ ] `src/core/` compiles and tests pass with no React, Electron, or MCP import.
-- [x] Request/response envelope implemented per the API spec — `ok` union, error codes, `rev`, patches —
-      with the Phase 1 methods (`presentation.open/save`, `tree.*`, `export.run/preflight`) behind it.
-- [x] Electron shell boots with the preload bridge wired to the core API (bundle verified; runtime smoke remains a gate).
+- [x] `src/core/` compiles and tests pass with no React, Electron, or MCP import. *(Text-based check;
+      upgrade to the path-based rule in C-22.)*
+- [x] Request/response envelope implemented per the API spec — `ok` union, error codes, `rev`, patches
+      — with the Phase 1 methods behind it.
+- [ ] Electron shell boots with the preload bridge wired to the core API. *(Bundle builds, but the
+      bridge has never run: R-08. Checkpoint 001 recorded this as done; that was wrong.)*
 
-**Later phases** — refine when Phase 1 closes.
+**Fidelity baseline, 2026-08-19** — `test/fidelity-baseline.json`, synthesized fixture, target
+`tg_source`, writer `dom-to-pptx` 2.1.1: 3 modeled leaves in, 3 out, 148 EMU maximum matched-geometry
+drift, 0 text mismatches, no dropped source `spid`s. The first run of this measurement failed on an
+invalid 20-byte PNG placeholder in the fixture, which Chromium could not decode and the writer
+therefore dropped; the fixture now carries a valid 1×1 PNG. Read the number against the three
+qualifications in design §6 — the drift metric is biased optimistic, the fixture covers one slide with
+no rotation, multi-paragraph text, nested coordinate space, or embedded font, and the gate can
+currently skip.
 
-| Phase | Theme | Done when |
-| :--- | :--- | :--- |
-| 2 | Interactive tree | Both views render the real model — dependency (drag reparents) and style group (drag restyles) — with shared selection; mutations survive save → reopen. |
-| 3 | Responsive layout | Design Studio assigns flex/grid rules; preview renders across viewports; export resolves them at the target ratio. |
-| 4 | Protocol surface | MCP adapter maps the stabilized core API onto tool definitions; packaging and distribution. |
+## Future phases
 
-## Constraints and decisions
+Each phase lists the steps expected to be needed and what completion looks like. Steps are
+predictions, not commitments; a phase closes on its expectations, not on its step list.
 
-Settled; see the linked sections for rationale.
+### Phase 2 — interactive tree
 
-| Decision | Detail | Reference |
-| :--- | :--- | :--- |
-| Electron desktop shell | Local filesystem access to `.pptx` is the driver | design §11 |
-| HTML export = deck player | One slide per viewport, keyboard nav; containers survive; styles → CSS classes; manifest rides along | §7 |
-| Fonts: extract, substitute, bundle | Embedded `.fntdata` → `@font-face`; metric-compatible fallbacks; bundled fonts for reproducible tests | §8 |
-| Core is framework-agnostic | No React/Electron/MCP imports; all access via `src/core/index.ts` | §14.1 |
-| Ingest = `fflate` + `fast-xml-parser` | Read side only | §11 |
-| Export = `dom-to-pptx`, renderer-side | One-way and structurally lossy | §6 |
-| Middleware workspace is the document | `manifest.json` + `res/` (untouched parts); re-packaging is "zip res/"; export is a build output | §4, §5 |
-| Loss ledgered at ingest | Not discovered at export | §5.3 |
-| Original vs computed | Persist source + authored only; computed is rebuilt and ignored at export | §5.4 |
-| EMU for source, CSS strings for authored | Browser resolves layout; fixed px converts at 9525 EMU/px | §5.4 |
-| Any user-set aspect ratio | `targets` map + sparse per-target overrides | §5.5, §6 |
-| Virtual containers, one root per slide | Never a forest; `root` / `group` / `container` node types | §5.6 |
-| Regional masks, sibling-local `z` | Per-container masks sharing a style; containers may isolate freely; z captured at ingest | §5.7 |
-| Shared styles are the batch-edit mechanism | Deck-wide `styles` map; `placeholder` + `layoutType` scope edits at ingest | §5.8 |
-| Two views, one model | Dependency tree + style group projection; one `styleRef` per node | §5.9 |
-| Flat tree, parent-pointer canonical | `parent` + fractional `order`; `children[]` derived, never persisted | §5.1 |
-| Schema is extensible by contract | Open unions, additive fields, preserved `ext` bags | §5.10 |
-| No canvas dragging in v1 | Tree drag reparents; geometry via property panel only | §2 |
-| Vitest + Playwright | Export needs real layout; jsdom cannot test it | §12 |
-| Synthesized fixtures | Committed; baseline is a floor, not a guarantee | §12 |
-| MCP `2026-07-28` | Negotiated, not assumed | §14.3 |
-| API envelope settled, inventory open | `ok` union, error codes, patches, `rev`, jobs, prefixed ids | [api spec](doc/api/core-api-spec.md) |
-| Every error code is actionable | Remediation documented per code and shipped in `errors.ts`; an unactionable error is a defect | [api spec](doc/api/core-api-spec.md) §5 |
-| Latency is per method, not per app | Immediate / Prompt / Deferred classes; missing a class changes the API shape, not the budget | §3.2.1 |
-| Main is the only manifest writer | Serial mutation queue, monotonic `rev`, no locks | §10.1, §10.2 |
-| Responses addressed, patches broadcast | No origin filtering; idempotent patches make self-echo safe; `meta.origin` is attribution only | §10.2, [api spec](doc/api/core-api-spec.md) §6.1 |
-| Ingest in a `utilityProcess` | CPU-bound and crash-prone; keeps the window responsive | §10.1 |
-| Export in a hidden `BrowserWindow` | Sized to the target ratio, so export is deterministic | §10.1 |
-| Undo = inverse patches | Falls out of patch-returning mutations; records, not snapshots | §10.4 |
-| Workspace is a user-visible document | Location chosen at import, defaulting beside the source deck; no unsaved state, no save-as; every stored path relative | §5.1, §11.1 |
-| One open method, two file kinds | `presentation.open` takes a `.pptx` (import) or a `manifest.json` (reopen) | [api spec](doc/api/core-api-spec.md) §8.1 |
-| Serialization is explicit, never a model dump | In-memory may carry computed props for speed; the writer emits only original + authored, and copies `ext` verbatim | §5.4 |
+*Starts only after C-04.* Both views render the real model with shared selection, and mutations
+survive save → reopen.
 
-## Plan
+| Step | Expectation |
+| :--- | :--- |
+| Zustand store applying patches | Renderer holds a projection; a patch from any origin repaints it, with no self-echo filtering |
+| `react-complex-tree` dependency view | Drag reparents; `children[]` derived at load, never persisted |
+| Style view as a projection | Nodes grouped by `styleRef`; drag reassigns; "Unstyled" pseudo-group; selection shared with the dependency view |
+| Queue completion | Coalescing of identical-target commands, `AbortSignal` cancellation, bounded queue with retryable rejection (design §10.2, currently unimplemented) |
+| Undo stack | Inverse patches, a few records per step; undo of a reparent restores one record |
+| Visibility | Toggle and cascade, reflected in preview and omitted from export |
 
-### Phase 1
+**Done when** a deck can be reorganized entirely through the tree, the change is visible in preview
+within NFR-05, and reopening the workspace reproduces it exactly.
 
-1. **Complete 2026-08-19:** Added `test-results/` and `playwright-report/` to `.gitignore`, scaffolded `electron-vite` + React + TypeScript **in place** — the generator wants an empty target, and
-   `src/core/model/manifest.ts` already exists, so scaffold to a temp dir and merge rather than letting it
-   claim the repo root. Added `fflate`, `fast-xml-parser`, `dom-to-pptx`, Vitest, Playwright, and schema
-   generation dependencies; the core barrel and schema generation remain in progress.
-2. **Complete 2026-08-19:** Author synthesized fixtures under `test/fixtures/`: nested groups, text frames, images, and at least
-   one chart or SmartArt to force `unmodeled[]` rows.
-3. **Complete 2026-08-19:** Freeze the manifest schema, including modeled text and image references required by the HTML/export spine. Everything downstream reads or writes this shape.
-4. **Complete core middleware 2026-08-19:** Pure `ingestPptx` covers unzip, inventory, ordered slide parsing, `SourceRef` provenance, text/images, placeholder styles, and loss rows against the synthesized deck. Injected workspace IO writes `res/<part>` and atomically saves/reopens `manifest.json`.
-   `presentation.open` (Deferred, import branch): unzip, inventory parts, walk slide XML into
-   `TreeItemRecord[]` with `SourceRef` (provenance + original bounds and `z`), seed each `layout` as
-   `mode:'absolute'` in EMU, capture `placeholder` and slide `layoutType`, derive an initial `styles[]`
-   with automatic `styleRef`s for recognized placeholders, and write an `unmodeled[]` row for everything
-   skipped.
-5. **HTML generation — complete 2026-08-19:** `compilePreviewHtml` emits nested, target-sized HTML with
-   CSS style classes, visibility filtering, inline assets when supplied, keyboard player navigation, and
-   the manifest script. `compileExportDom` emits a separate flat, paint-ordered leaf DOM with target
-   overrides and source provenance attributes. The compiler is independent of React and Electron.
-6. **Export — baseline complete 2026-08-19:** `dom-to-pptx` 2.1.1 is behind `export.run` (Deferred),
-   taking a target id. The corrected synthesized Chromium round trip is committed: 3 leaves in, 3 out,
-   148 EMU maximum matched drift, zero text mismatches, and no dropped source spids. The initial image loss
-   was traced to an invalid fixture placeholder; real image-format coverage remains.
-7. **Transformer core — complete 2026-08-19:** `tree.reparent`, `tree.setVisibility`, same-slide/cycle invariants, and depth-first z paint order are implemented and tested. API routing is now complete; export honoring remains.
-8. **Workspace persistence — complete 2026-08-19:** Manifest save → reload round trip is covered by injected IO tests and the broker save/reopen test.
-9. **API broker — complete 2026-08-19:** `CoreBroker` routes the Phase 1 methods through the `ok` response union, serializes foreground calls, fences stale revisions, emits idempotent state-patch events, and exposes injected ingest/export jobs. Broker tests cover `.pptx` import, manifest reopen, persistence, jobs, errors, and export metadata.
-10. **Shell and process split — complete 2026-08-19:** Electron main owns the broker, active filesystem
-   workspace, IPC event fan-out, and hidden export `BrowserWindow`; the secure preload exposes only
-   `invoke` and `on`; the debug window opens a local file, dumps the tree, and hosts the compiled preview.
-   PPTX parsing runs in a bundled `utilityProcess`, while parsed bytes are persisted by the main-process
-   workspace adapter. Runtime launch/export smoke remains before Phase 1 closes.
+### Phase 3 — responsive layout
 
-Steps 5–6 carry the project's risk: whether what survives the HTML round trip is good enough to hand back
-to a user. Measure before starting any later phase.
+Design Studio assigns flex/grid rules; preview renders across viewports; export resolves them at the
+target ratio.
 
-**Phase 1 review — an explicit go/no-go, not a formality.** Once the fidelity baseline exists, decide
-whether the `dom-to-pptx` write path stays or gives way to an own OOXML emitter. No threshold is
-pre-registered by choice; the decision is made on real numbers. Two things keep that honest: the fallback
-stays cheap because `SourceRef.xmlByteRange` is captured at ingest, and the baseline is committed, so the
-numbers the decision rests on are on the record rather than recalled.
+| Step | Expectation |
+| :--- | :--- |
+| `tree.setLayout` through the property panel | Authored `LayoutSpec` only — no free-form canvas dragging (design §3.3) |
+| Per-target overrides | Sparse `overrides[targetId]`; a target absent from the map inherits unchanged |
+| Multi-viewport preview | Same compiler as export, different target; reflow within NFR-05 |
+| Container queries in HTML output | `@container` blocks per target where targets differ by aspect ratio; ledger a row where two targets collide on ratio or an override is not ratio-driven (design §7) |
+| `z`-interleaving proof | A fixture where a mask must paint between flex/grid siblings, confirming §5.7 holds with real containers |
 
-### Phases 2–4
+**Done when** one authored deck exports at two ratios with layouts that differ only where an override
+says so.
 
-11. Interactive tree — `react-complex-tree`, Zustand store, drag-and-drop, visibility. *(Phase 2)*
-12. Responsive layout — `tree.setLayout`, `style.*`, Design Studio, preview pane. *(Phase 3)*
-13. MCP adapter and packaging. *(Phase 4)*
+### Phase 4 — protocol surface and packaging
 
-## Validation
+| Step | Expectation |
+| :--- | :--- |
+| MCP adapter over the stabilized core API | Exposes only the methods the binding matrix declares (C-10); protocol churn confined to `src/adapters/mcp/` |
+| `ExportRecord.fidelity` written per export (R-17) | Reparse-and-compare moved out of the test into the export path; drift across Electron upgrades becomes visible as a regression (design §13) |
+| Freeze | Schema, envelope, error vocabulary, and HTML output shape freeze at v1; `schemaVersion` discipline and `ext` preservation take effect from that point (design §5.10) |
+| Packaging and distribution | electron-builder installers; signing credentials and platform artifacts need network access |
 
-Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in design §12.
+**Done when** an agent can reorganize a deck through MCP and the result is indistinguishable from the
+same edits made by hand.
+
+## Parked, with triggers
+
+Considered and deliberately not built. Each names the condition that would revive it, so the decision
+does not have to be re-derived.
+
+| Parked | Trigger |
+| :--- | :--- |
+| WebSocket or other network binding | A remote or multi-machine binding becomes a requirement. Until then it adds a listening socket to an app that promises no network at runtime (NFR-11), and every existing binding is already duplex. |
+| Multi-session broker | "One workspace open at a time" (design §3.4) stops holding. |
+| DTOs between core and the API surface | An external consumer needs stability across a manifest schema change. Until then the ARCH-03 exception in design §9 stands. |
+| Emitting one slide copy per target instead of container queries | Never, unless `@container` proves unusable in practice; it multiplies the file and still needs a selection mechanism. |
+| Re-embedding fonts into exported `.pptx` | Out of scope for v1; carries licensing questions (design §8). |
+| Reading the manifest back out of exported HTML | The round trip is wanted by a user; emitting it already costs nothing. |
+| Own OOXML emitter / hybrid surgical writer | The Phase 1 go/no-go on `dom-to-pptx` comes out against it. `SourceRef.xmlByteRange` is captured at ingest to keep this reachable. |
+
+## Validation gates
+
+Phase 1 gates. Strategy and scope limits in design §12.
 
 | Gate | Status |
 | :--- | :--- |
 | Geometry (Vitest/node) | Fixture bounds and EMU source provenance covered |
-| Manifest: schema, save→reload, inventory coverage, no silent drops | Schema/serialization/inventory and injected workspace round-trip covered |
-| Portability: no absolute path anywhere in the manifest; workspace survives being moved | Absolute-path validation covered; moved-workspace test pending |
-| Serialization: no computed key ever written; unknown `ext` survives a save | Covered by Vitest |
-| Errors: every code has remediation text; unknown codes fall back, never throw | Implemented and broker error path covered |
-| Open: `.pptx` import and `manifest.json` reopen both reach the same model | Covered through the broker and workspace round trips |
-| Tree invariants: single root, no cycles, parents resolve, sibling `order` unique | Covered by runtime validator and fixture test |
-| Order keys: `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | Covered by Vitest |
-| Isolation: `core` rejects React/Electron/MCP imports | Covered by Vitest |
-| Fidelity (Playwright): reparse own output, compare leaf geometry and content | Synthesized fixture baseline committed and exact-regression checked; additional fixtures pending |
-| Structural smoke: headless LibreOffice over every export | Chromium export and own-ingest reparse covered; LibreOffice smoke pending |
+| Manifest: schema, save→reload, inventory coverage, no silent drops | Covered, **except** `unmodeled` is unvalidated (R-06) and part roles are relabelled to avoid ledger rows (R-15) — C-14, C-16 |
+| Portability: no absolute path in the manifest; workspace survives being moved | Absolute-path validation covered; moved-workspace test not written |
+| Serialization: no computed key ever written; unknown `ext` survives a save | Covered |
+| Errors: every code has remediation; unknown codes fall back | Covered, **except** parse failures never reach `PARSE_ERROR` (R-07) — C-08 |
+| Open: `.pptx` import and `manifest.json` reopen reach the same model | Covered |
+| Tree invariants: single root, no cycles, parents resolve, sibling `order` unique | Covered |
+| Order keys: `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | Covered |
+| Isolation: every directory's imports match design §11 | Partial — text regex over `src/core` only; path rule pending C-22 |
+| Session: `rev` monotonic across opens, `workspaceId` enforced | **Not written** — C-04 |
+| Fidelity (Playwright): reparse own output, compare leaf geometry and content | Baseline committed, **but the gate skips without an env var and a local Chrome** (R-09) — C-01, C-02 |
+| HTML player: one slide visible, navigation advances, text wraps | **Failing in reality, untested** (R-01) — C-03, C-11 |
+| Structural smoke: headless LibreOffice over every export | Not written |
 | Text metrics: wrapped line count per frame (bundled fonts) | Not written |
-| Font extraction: `.fntdata` de-obfuscates; substitution table resolves | Not written |
-| HTML player: navigation, container queries, embedded manifest | Compiler output, navigation script, target overrides, and embedded manifest covered; browser smoke pending |
-| Electron shell: secure preload, broker IPC, debug window, hidden export renderer | Main/preload/renderer bundle and adapter tests covered; runtime launch/export smoke pending |
-| Ingest process split: parser isolation and main-process persistence | Worker bundle, broker seam, typecheck, lint, and Vitest coverage pass; runtime crash/restart smoke pending |
-| Budgets: NFR-01…07 on the largest fixture | Not measured |
+| Font extraction: `.fntdata` de-obfuscates; substitution table resolves | Not written — FR-18 unimplemented |
+| Electron shell: preload bridge reaches the core API | **Never run** (R-08) — C-12 |
+| Ingest process split: parser isolation, crash restart | Bundle and seam covered by Vitest; runtime crash/restart smoke not written |
+| Budgets: NFR-01…07 on the largest fixture | Not measured. R-12 and R-13 are reasoned, not observed — measure before restructuring |
 | Latency classes: every method within its declared class | Not measured |
-| Fidelity baseline committed | `test/fidelity-baseline.json`: 3 leaves in, 3 out, 148 EMU drift, 0 text mismatches, no dropped spids |
 
-`pnpm run test`, `typecheck`, `lint`, and `generate:schema` pass. `vite build` produces the renderer,
-main, and preload bundles on the latest Vite/Electron stack. Full installer packaging may still require
-network access for platform artifacts and signing credentials.
+`pnpm run test`, `typecheck`, `lint`, and `generate:schema` pass — 19 tests, 1 skipped. `vite build`
+produces renderer, main, preload, and worker bundles. Full installer packaging still needs network
+access for platform artifacts and signing credentials.
 
 ## Repository state
 
 | Path | Status |
 | :--- | :--- |
-| [DESIGN.md](DESIGN.md) | Architecture of record; updated 2026-08-19 for modeled text/image payloads, sparse target overrides, and the corrected image baseline. |
-| [src/core/model/manifest.ts](src/core/model/manifest.ts) | Frozen schema contract, including modeled text/image payload fields. |
-| [src/core/model/order-key.ts](src/core/model/order-key.ts) | Implemented fractional order-key algebra and sibling compaction. |
-| [src/core/model/manifest.schema.json](src/core/model/manifest.schema.json) | Generated from `manifest.ts` by the build script. |
-| [src/core/index.ts](src/core/index.ts), [src/core/api/](src/core/api/) | Public framework-agnostic barrel, broker, request/response types, and error remediation table. |
-| [doc/api/core-api-spec.md](doc/api/core-api-spec.md) | Envelope and method inventory; implementation includes state-patch events and Phase 1 broker routing. |
-| [README.md](README.md) | Committed `1107761`. Orientation and document index. |
-| `CHECKPOINT.md` | This file. |
-| [LICENSE](LICENSE), [.gitignore](.gitignore) | Committed `4d78cfd`. |
-| `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript shell; secure bridge, filesystem workspace, debug window, hidden dom-to-pptx runner, and bundled ingest worker are wired. |
-| `src/core/model/manifest-utils.ts` | Runtime validation and explicit durable serialization. |
-| `src/core/parser/`, `test/fixtures/`, `test/*.test.ts` | Fixture-backed PPTX ingest and core contract tests. |
-| `src/core/workspace/` | Injected workspace import, atomic manifest save, and manifest reopen. |
-| `src/core/transformer/` | Tested parent-pointer mutations, visibility cascades, and paint ordering. |
-| `src/core/compiler/` | Framework-agnostic nested preview and flattened export-DOM compilers. |
-| `src/export-renderer.ts`, `src/bridge.ts` | BrowserWindow export hook and the two-function renderer bridge contract. |
-| `electron/ingest.ts`, `electron/ingest-worker.ts` | Main-process utility-process client and isolated PPTX parser entry point. |
-| `test/fidelity.test.ts`, `test/fidelity-baseline.json` | Opt-in Chromium export/reparse smoke and committed synthesized-deck baseline. |
+| [DESIGN.md](DESIGN.md) | Architecture of record. Revised 2026-08-19 against the conventions: freeze point, coordinate spaces, folder HTML output, binding matrix, queue ordering, role layout, deferred fidelity mitigation. Carries no progress or measurements. |
+| [doc/conventions.md](doc/conventions.md), [doc/conventions-rationale.md](doc/conventions-rationale.md) | 17 house rules across nine categories, with why and provenance split out. Committed 2026-08-19. |
+| [doc/api/core-api-spec.md](doc/api/core-api-spec.md) | Envelope and method inventory. Needs the binding matrix (C-10) and the per-request workspace contract (C-07). |
+| [src/core/model/](src/core/model/) | Manifest schema, order-key algebra, generated JSON Schema, runtime validation and durable serialization. Validator needs generating (C-14); file header still says "DRAFT, not yet implemented". |
+| [src/core/api/](src/core/api/) | Broker, envelope types, error codes with remediation. Session restructure pending (C-04…C-08). |
+| [src/core/parser/](src/core/parser/) | Fixture-backed PPTX ingest. Corrections C-09, C-13, C-16, C-17, C-21. |
+| [src/core/transformer/](src/core/transformer/) | Parent-pointer mutations, visibility cascade, paint order. Sound. |
+| [src/core/compiler/](src/core/compiler/) | Preview and flattened export DOM. Corrections C-11, C-18, C-20. |
+| [src/core/workspace/](src/core/workspace/) | Injected import, atomic save, reopen. Correction C-15. |
+| [electron/](electron/), [src/App.tsx](src/App.tsx), [src/bridge.ts](src/bridge.ts) | Main process, preload, ingest worker client, export runner, debug window. Corrections C-12, C-19; layout move C-22. Uncommitted ESM `createRequire` work is in the worktree. |
+| [test/](test/) | Synthesized fixture, core contract tests, opt-in fidelity smoke and committed baseline. Corrections C-01…C-03; fixtures need a real child coordinate space (C-09). |
 
-`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, broker, compiler, shell,
-fidelity-baseline, and ingest-process steps; nothing has been pushed. The remaining work is runtime smoke and
-additional fidelity coverage.
+`dev` carries the bootstrap, manifest/parser, workspace, transformer, broker, compiler, shell,
+fidelity-baseline, ingest-process, and conventions steps. Nothing has been pushed. The ESM
+`createRequire` correction and the DESIGN revision are uncommitted in the worktree.
 
 ## Commit policy
 
 - Commit author identity must come from the active `git config` (`git config user.name` /
   `git config user.email` — repo-local config takes precedence over global) at the time of the commit.
   Never source author name/email from any other signal (session/environment metadata, chat context,
-  memory, or guesswork). If `git config` has no name/email set (locally or globally), stop and ask rather
-  than filling one in from elsewhere.
-- Every commit must carry a `Co-authored-by` trailer identifying the LLM that performed the write, and a
-  `Signed-off-by` trailer attributed to the author identity resolved from the active `git config`.
+  memory, or guesswork). If `git config` has no name/email set (locally or globally), stop and ask
+  rather than filling one in from elsewhere.
+- Every commit must carry a `Co-authored-by` trailer identifying the LLM that performed the write, and
+  a `Signed-off-by` trailer attributed to the author identity resolved from the active `git config`.
 
 No identity is recorded here. Resolve it at commit time and substitute it directly, so the values can
 never be stale or copied from the wrong place:
@@ -227,15 +305,20 @@ never be stale or copied from the wrong place:
 
 ## Open questions
 
-**None blocking.** All closed 2026-08-17.
+**None blocking.**
 
-Expected to open during Phase 1 — not questions yet, just where the design most plausibly meets resistance:
+Closed by the review:
 
-- Whether `xmlByteRange` survives contact with `fast-xml-parser`, which does not natively report source
-  offsets. May need a light pre-pass over the raw XML.
-- Whether `spid` is stable and unique enough in real decks to serve as the join key.
-- Where text-frame fidelity lands — runs, autofit, and paragraph properties are the most detailed part of
-  the model and the likeliest source of `cosmetic` loss rows.
-- Whether global `z-index` interleaving holds up once flex/grid containers are real. Flex and grid items
-  honor `z-index` without `position`, which is what makes the design work — worth proving on a fixture
-  early, since the mask-between-siblings case is the one that breaks if it does not.
+- *Whether `xmlByteRange` survives contact with `fast-xml-parser`.* It does, via a regex pre-pass over
+  the raw XML — at O(n²) cost per slide, which C-21 addresses.
+- *Whether global `z-index` interleaving holds up with real flex/grid containers.* Still unproven, now
+  scheduled as a Phase 3 step rather than an open question.
+
+Still open:
+
+- Whether `spid` is stable and unique enough in real decks to serve as the join key. Nothing but a
+  real deck answers this.
+- Where text-frame fidelity lands — runs, autofit, and paragraph properties are the most detailed part
+  of the model and the likeliest source of `cosmetic` loss rows.
+- Whether the `dom-to-pptx` write path survives the Phase 1 go/no-go. The HTML path does not depend on
+  it (design §7), so the decision no longer blocks the player.
