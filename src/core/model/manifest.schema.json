@@ -1,0 +1,934 @@
+{
+  "$ref": "#/definitions/SlideMeshManifest",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ExportRecord": {
+      "additionalProperties": false,
+      "description": "Written after each export so fidelity is tracked over time, not measured once.",
+      "properties": {
+        "exportedAt": {
+          "type": "string"
+        },
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "fidelity": {
+          "additionalProperties": false,
+          "description": "Reparse of our own output against `tree`. Leaf geometry and content only — hierarchy is flattened by the writer and cannot be verified this way.",
+          "properties": {
+            "droppedSpids": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "maxPositionDriftEmu": {
+              "type": "number"
+            },
+            "shapesIn": {
+              "type": "number"
+            },
+            "shapesOut": {
+              "type": "number"
+            },
+            "textMismatches": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "shapesIn",
+            "shapesOut",
+            "maxPositionDriftEmu",
+            "textMismatches",
+            "droppedSpids"
+          ],
+          "type": "object"
+        },
+        "outputPath": {
+          "description": "Output location relative to the workspace directory; never an absolute path.",
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "writer": {
+          "type": "string"
+        },
+        "writerVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "exportedAt",
+        "outputPath",
+        "targetId",
+        "writer",
+        "writerVersion"
+      ],
+      "type": "object"
+    },
+    "Ext": {
+      "additionalProperties": {},
+      "description": "Namespaced extension data. Preserve on read/write even when unrecognized.",
+      "type": "object"
+    },
+    "LayoutSpec": {
+      "additionalProperties": false,
+      "description": "Layer 2: authored reflow intent. Deliberately small — not a mirror of CSS. Item properties and container properties share one type; container ones are meaningful only when `display` is set. All sizes are CSS strings.",
+      "properties": {
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch"
+          ],
+          "type": "string"
+        },
+        "alignItems": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch"
+          ],
+          "type": "string"
+        },
+        "aspectLock": {
+          "type": "boolean"
+        },
+        "direction": {
+          "enum": [
+            "row",
+            "column"
+          ],
+          "type": "string"
+        },
+        "display": {
+          "enum": [
+            "flex",
+            "grid",
+            "block"
+          ],
+          "type": "string"
+        },
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "gap": {
+          "type": "string"
+        },
+        "gridArea": {
+          "type": "string"
+        },
+        "grow": {
+          "type": "number"
+        },
+        "height": {
+          "type": "string"
+        },
+        "justify": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "stretch",
+            "space-between",
+            "space-around"
+          ],
+          "type": "string"
+        },
+        "margin": {
+          "type": "string"
+        },
+        "maxHeight": {
+          "type": "string"
+        },
+        "maxWidth": {
+          "type": "string"
+        },
+        "minHeight": {
+          "type": "string"
+        },
+        "minWidth": {
+          "type": "string"
+        },
+        "mode": {
+          "description": "'absolute' pins within the parent (the ingest default); 'flow' hands position to the parent's display rules — the point of the product.",
+          "enum": [
+            "absolute",
+            "flow"
+          ],
+          "type": "string"
+        },
+        "order": {
+          "type": "number"
+        },
+        "padding": {
+          "type": "string"
+        },
+        "templateColumns": {
+          "type": "string"
+        },
+        "templateRows": {
+          "type": "string"
+        },
+        "width": {
+          "type": "string"
+        },
+        "wrap": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "PartRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "byteLength": {
+          "type": "number"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "path": {
+          "description": "The OOXML part path, e.g. \"ppt/slides/slide1.xml\" — exactly as the archive names it, so re-packaging needs no rewriting. On disk it lives at `res/<path>`. Always relative, always forward slashes.",
+          "type": "string"
+        },
+        "rels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "r:id → target path or URL.",
+          "type": "object"
+        },
+        "role": {
+          "description": "modeled     — parsed into the tree referenced  — not parsed but pointed at by something modeled (e.g. an image) passthrough — carried in the workspace, irrelevant to the model unmodeled   — meaningful content we cannot represent; has an UnmodeledRecord",
+          "enum": [
+            "modeled",
+            "referenced",
+            "passthrough",
+            "unmodeled"
+          ],
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "contentType",
+        "sha256",
+        "byteLength",
+        "role"
+      ],
+      "type": "object"
+    },
+    "SchemaVersion": {
+      "const": 1,
+      "description": "SlideMesh middleware manifest — DRAFT for review, not yet implemented.\n\nOn disk:\n\n  workspace/     manifest.json   this structure — ours     res/            the unzipped .pptx, every part verbatim — theirs       [Content_Types].xml       _rels/       ppt/       docProps/\n\nThe split is what makes re-packaging trivial and safe: zipping a workspace back into a `.pptx` is \"zip res/\", with nothing to exclude by name and no chance that a deck legitimately containing a root `manifest.json` collides with ours. It also makes it obvious at a glance which bytes are the user's original and which are ours. `PartRecord.path` stays archive-relative; joining it to disk is a single constant prefix.\n\nPATHS ARE ALWAYS RELATIVE. The workspace is a user-owned document that can be moved, copied, or committed to version control, so an absolute path stored anywhere in this structure is a bug.\n\nAnswers, at any moment: what did we model, what did we NOT model, and where did each modeled thing come from. Export is one-way and lossy, so this — not the exported deck — is the durable record of the user's work.\n\nTHREE RULES THE SHAPE ENCODES   1. Source is immutable. `SourceRef` is written once at ingest and never edited;      `layout`/`style` hold everything the user authors. Resolved geometry is      computed per render and never stored at all.   2. The tree is flat and parent-pointed. A reparent writes one record.   3. Loss is ledgered at ingest, not discovered at export.\n\nEXTENSIBILITY: `schemaVersion` bumps only on breaking changes; string unions are open so unknown values survive a round trip; `ext` bags must be preserved on save even when unrecognized.\n\nUNITS: source geometry is EMU (914400/inch, as PPTX stores it). Authored sizes are CSS strings (\"50%\", \"1fr\", \"auto\", \"24pt\", \"120px\") because the browser resolves layout and we hand the result to the exporter. Fixed px converts at 9525 EMU/px.",
+      "type": "number"
+    },
+    "ShapeNodeData": {
+      "additionalProperties": false,
+      "properties": {
+        "altText": {
+          "type": "string"
+        },
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "id": {
+          "type": "string"
+        },
+        "image": {
+          "additionalProperties": false,
+          "description": "Modeled image payload; the bytes remain in `res/` and are referenced by part path.",
+          "properties": {
+            "contentType": {
+              "type": "string"
+            },
+            "partPath": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "partPath"
+          ],
+          "type": "object"
+        },
+        "isVisible": {
+          "type": "boolean"
+        },
+        "layout": {
+          "$ref": "#/definitions/LayoutSpec",
+          "description": "Authored layout. Seeded at ingest as mode:'absolute' from source bounds."
+        },
+        "name": {
+          "type": "string"
+        },
+        "opacity": {
+          "type": "number"
+        },
+        "overrides": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "align": {
+                "enum": [
+                  "start",
+                  "center",
+                  "end",
+                  "stretch"
+                ],
+                "type": "string"
+              },
+              "alignItems": {
+                "enum": [
+                  "start",
+                  "center",
+                  "end",
+                  "stretch"
+                ],
+                "type": "string"
+              },
+              "aspectLock": {
+                "type": "boolean"
+              },
+              "direction": {
+                "enum": [
+                  "row",
+                  "column"
+                ],
+                "type": "string"
+              },
+              "display": {
+                "enum": [
+                  "flex",
+                  "grid",
+                  "block"
+                ],
+                "type": "string"
+              },
+              "ext": {
+                "$ref": "#/definitions/Ext"
+              },
+              "gap": {
+                "type": "string"
+              },
+              "gridArea": {
+                "type": "string"
+              },
+              "grow": {
+                "type": "number"
+              },
+              "height": {
+                "type": "string"
+              },
+              "justify": {
+                "enum": [
+                  "start",
+                  "center",
+                  "end",
+                  "stretch",
+                  "space-between",
+                  "space-around"
+                ],
+                "type": "string"
+              },
+              "margin": {
+                "type": "string"
+              },
+              "maxHeight": {
+                "type": "string"
+              },
+              "maxWidth": {
+                "type": "string"
+              },
+              "minHeight": {
+                "type": "string"
+              },
+              "minWidth": {
+                "type": "string"
+              },
+              "mode": {
+                "description": "'absolute' pins within the parent (the ingest default); 'flow' hands position to the parent's display rules — the point of the product.",
+                "enum": [
+                  "absolute",
+                  "flow"
+                ],
+                "type": "string"
+              },
+              "order": {
+                "type": "number"
+              },
+              "padding": {
+                "type": "string"
+              },
+              "templateColumns": {
+                "type": "string"
+              },
+              "templateRows": {
+                "type": "string"
+              },
+              "width": {
+                "type": "string"
+              },
+              "wrap": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "description": "Sparse per-target deviations, keyed by target id. Missing = layout unchanged.",
+          "type": "object"
+        },
+        "placeholder": {
+          "additionalProperties": false,
+          "description": "The deck's own p:ph tag (\"title\", \"ctrTitle\", \"body\"...). Read, never invented.",
+          "properties": {
+            "idx": {
+              "type": "number"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "role": {
+          "description": "Stacking devices rather than content. 'guide' never exports.",
+          "enum": [
+            "content",
+            "mask",
+            "backdrop",
+            "guide"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/definitions/SourceRef",
+          "description": "Absent for authored containers, which no source shape backs. Immutable."
+        },
+        "styleOverrides": {
+          "additionalProperties": false,
+          "description": "Per-node deviations from the referenced style. Keep rare.",
+          "properties": {
+            "backdropBlur": {
+              "type": "string"
+            },
+            "border": {
+              "type": "string"
+            },
+            "color": {
+              "type": "string"
+            },
+            "cornerRadius": {
+              "type": "string"
+            },
+            "ext": {
+              "$ref": "#/definitions/Ext"
+            },
+            "fill": {
+              "type": "string"
+            },
+            "fontFamily": {
+              "type": "string"
+            },
+            "fontSize": {
+              "type": "string"
+            },
+            "fontWeight": {
+              "type": "number"
+            },
+            "italic": {
+              "type": "boolean"
+            },
+            "letterSpacing": {
+              "type": "string"
+            },
+            "lineHeight": {
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "opacity": {
+              "type": "number"
+            },
+            "shadow": {
+              "type": "string"
+            },
+            "textAlign": {
+              "enum": [
+                "left",
+                "center",
+                "right",
+                "justify"
+              ],
+              "type": "string"
+            },
+            "textTransform": {
+              "enum": [
+                "none",
+                "uppercase",
+                "capitalize"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "styleRef": {
+          "description": "Exactly one — that is what keeps the style view a tree rather than a graph.",
+          "type": "string"
+        },
+        "text": {
+          "description": "Modeled text content. Formatting belongs to the shared style and source ledger.",
+          "type": "string"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "enum": [
+                "root",
+                "container",
+                "group",
+                "shape",
+                "text",
+                "image"
+              ],
+              "type": "string"
+            }
+          ],
+          "description": "'root' and 'group' are container variants: 'root' is the synthetic per-slide container, 'group' mirrors a p:grpSp from the deck, 'container' is authored by the user. Open union — new element kinds must not break older readers."
+        },
+        "z": {
+          "description": "Stacking rank among SIBLINGS, not across the slide. Masks are regional — one per container, sharing a style — so containment and stacking coincide and containers may freely use opacity/transform/filter. Accepted limit: a node cannot paint between two children of a container it does not belong to. Seeded from `source.z`. Global paint order = depth-first walk honoring this.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "isVisible",
+        "z",
+        "layout"
+      ],
+      "type": "object"
+    },
+    "SlideMeshManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "lastExport": {
+          "$ref": "#/definitions/ExportRecord"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/definitions/PartRecord"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "$ref": "#/definitions/SchemaVersion"
+        },
+        "slides": {
+          "items": {
+            "$ref": "#/definitions/SlideRecord"
+          },
+          "type": "array"
+        },
+        "source": {
+          "additionalProperties": false,
+          "properties": {
+            "byteLength": {
+              "type": "number"
+            },
+            "fileName": {
+              "description": "Display name of the originating deck, e.g. \"Q3 review.pptx\". Never a path.",
+              "type": "string"
+            },
+            "importedAt": {
+              "type": "string"
+            },
+            "relPath": {
+              "description": "Where the originating `.pptx` sits, **relative to this file's directory** (e.g. \"../Q3 review.pptx\"). Optional and advisory: it is a convenience for \"reveal the original\", not a dependency — the unzipped parts already contain everything we need. Omitted when the source is outside the workspace's tree, because an absolute path must never be written here.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "Identity of the source deck. This, not a path, is how the original is recognized.",
+              "type": "string"
+            },
+            "slideSize": {
+              "additionalProperties": false,
+              "properties": {
+                "cx": {
+                  "type": "number"
+                },
+                "cy": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "cx",
+                "cy"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fileName",
+            "sha256",
+            "byteLength",
+            "importedAt",
+            "slideSize"
+          ],
+          "type": "object"
+        },
+        "styles": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Style"
+          },
+          "description": "Named styles shared by reference, deck-wide. The batch-edit mechanism: editing one entry restyles every node pointing at it (\"every title to 32pt\"). Also how per-container regional masks stay identical.",
+          "type": "object"
+        },
+        "targets": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "properties": {
+              "cx": {
+                "type": "number"
+              },
+              "cy": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "cx",
+              "cy"
+            ],
+            "type": "object"
+          },
+          "description": "Export ratios the user has defined, keyed by id. Any size is permitted.",
+          "type": "object"
+        },
+        "tree": {
+          "items": {
+            "$ref": "#/definitions/TreeItemRecord"
+          },
+          "type": "array"
+        },
+        "unmodeled": {
+          "items": {
+            "$ref": "#/definitions/UnmodeledRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "source",
+        "targets",
+        "styles",
+        "parts",
+        "slides",
+        "tree",
+        "unmodeled"
+      ],
+      "type": "object"
+    },
+    "SlideRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "index": {
+          "type": "number"
+        },
+        "layoutName": {
+          "description": "Layout name and type from the layout part. With `ShapeNodeData.placeholder`, this is what lets a batch edit be scoped the way users describe it — \"every title on every content slide\" — without hand-tagging.",
+          "type": "string"
+        },
+        "layoutType": {
+          "type": "string"
+        },
+        "notesPartPath": {
+          "type": "string"
+        },
+        "partPath": {
+          "type": "string"
+        },
+        "rootNodeId": {
+          "description": "Exactly one virtual root container per slide — never a forest.",
+          "type": "string"
+        },
+        "slideId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "slideId",
+        "partPath",
+        "index",
+        "rootNodeId"
+      ],
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "description": "Layer 1: the source deck's truth about a shape — provenance and geometry together, since neither exists without the other. Written once at ingest, never edited. Keeping it separate from `layout` is what preserves reset-to-original and gives the fidelity test something to measure export against.",
+      "properties": {
+        "bounds": {
+          "additionalProperties": false,
+          "properties": {
+            "height": {
+              "type": "number"
+            },
+            "width": {
+              "type": "number"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "opacity": {
+          "type": "number"
+        },
+        "partPath": {
+          "type": "string"
+        },
+        "rotation": {
+          "type": "number"
+        },
+        "spid": {
+          "type": "number"
+        },
+        "xmlByteRange": {
+          "additionalProperties": false,
+          "description": "Byte offsets within the part, for a future surgical writer. Valid while sha256 holds.",
+          "properties": {
+            "end": {
+              "type": "number"
+            },
+            "start": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ],
+          "type": "object"
+        },
+        "xpath": {
+          "type": "string"
+        },
+        "z": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "partPath",
+        "spid",
+        "xpath",
+        "bounds",
+        "z"
+      ],
+      "type": "object"
+    },
+    "Style": {
+      "additionalProperties": false,
+      "description": "A named appearance. Surface properties plus the typography that batch edits actually target. Richer source fills ledger as unmodeled rather than being half-represented.",
+      "properties": {
+        "backdropBlur": {
+          "type": "string"
+        },
+        "border": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "cornerRadius": {
+          "type": "string"
+        },
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "fill": {
+          "type": "string"
+        },
+        "fontFamily": {
+          "type": "string"
+        },
+        "fontSize": {
+          "type": "string"
+        },
+        "fontWeight": {
+          "type": "number"
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "letterSpacing": {
+          "type": "string"
+        },
+        "lineHeight": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "opacity": {
+          "type": "number"
+        },
+        "shadow": {
+          "type": "string"
+        },
+        "textAlign": {
+          "enum": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "type": "string"
+        },
+        "textTransform": {
+          "enum": [
+            "none",
+            "uppercase",
+            "capitalize"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TreeItemRecord": {
+      "additionalProperties": false,
+      "description": "Flat adjacency, parent-pointer canonical. No `children` array: that would store each relationship twice and make a move rewrite two records. `children` is derived in memory at load (group by `parent`, sort by `order`) for react-complex-tree.\n\nInvariants checked at load: exactly one node per slide with `parent === null`; no cycles (parent pointers permit them); every `parent` resolves; `order` unique among siblings.",
+      "properties": {
+        "canMove": {
+          "type": "boolean"
+        },
+        "data": {
+          "$ref": "#/definitions/ShapeNodeData"
+        },
+        "index": {
+          "type": "string"
+        },
+        "isFolder": {
+          "type": "boolean"
+        },
+        "order": {
+          "description": "Fractional rank among siblings: a base-62 string compared lexicographically, so an insert between \"a0\" and \"a1\" yields \"a0V\" and renumbers nobody. Keys grow by ~1 char per interleave into the same gap, so a compaction pass reassigns evenly spaced minimum-width keys per sibling group at save time.",
+          "type": "string"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "index",
+        "parent",
+        "order",
+        "isFolder",
+        "canMove",
+        "data"
+      ],
+      "type": "object"
+    },
+    "UnmodeledRecord": {
+      "additionalProperties": false,
+      "description": "Written at ingest, not discovered at export. Drives the fidelity baseline, the pre-export warning, and the \"no silent drops\" test assertion.",
+      "properties": {
+        "ext": {
+          "$ref": "#/definitions/Ext"
+        },
+        "kind": {
+          "description": "theme | slideMaster | slideLayout | notes | chart | smartArt | oleObject | animation | transition | media | customXml | unsupportedShape | unknown. Open: unrecognized kinds round-trip rather than failing to parse.",
+          "type": "string"
+        },
+        "partPath": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "restorable": {
+          "description": "True if the workspace still holds enough for a future writer to carry it through.",
+          "type": "boolean"
+        },
+        "severity": {
+          "description": "cosmetic — styling drift; contentLoss — visible content absent; blocking — export would misrepresent the deck, warn before writing.",
+          "enum": [
+            "cosmetic",
+            "contentLoss",
+            "blocking"
+          ],
+          "type": "string"
+        },
+        "slideId": {
+          "type": "string"
+        },
+        "spid": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "partPath",
+        "reason",
+        "severity",
+        "restorable"
+      ],
+      "type": "object"
+    }
+  }
+}

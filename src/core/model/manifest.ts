@@ -192,6 +192,11 @@ export interface ShapeNodeData {
   /** Per-node deviations from the referenced style. Keep rare. */
   styleOverrides?: Partial<Style>;
 
+  /** Modeled text content. Formatting belongs to the shared style and source ledger. */
+  text?: string;
+  /** Modeled image payload; the bytes remain in `res/` and are referenced by part path. */
+  image?: { partPath: string; contentType?: string };
+
   altText?: string;
   ext?: Ext;
 }
@@ -308,6 +313,7 @@ export interface UnmodeledRecord {
 /** Written after each export so fidelity is tracked over time, not measured once. */
 export interface ExportRecord {
   exportedAt: string;
+  /** Output location relative to the workspace directory; never an absolute path. */
   outputPath: string;
   targetId: string; // fidelity numbers are meaningless without the target
   writer: string; // "dom-to-pptx"

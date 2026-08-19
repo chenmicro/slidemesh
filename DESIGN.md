@@ -1,7 +1,10 @@
 # SlideMesh — Requirements & Design
 
-**Status:** draft, pre-implementation. Nothing here has been validated against a real `.pptx`.
-**Progress and current state:** [CHECKPOINT.md](CHECKPOINT.md). This document holds requirements and design only.
+**Status:** provisional through v1 (§5.10). Validated against synthesized fixtures only — nothing here has been validated against a real `.pptx`.
+**Scope:** requirements and design only. This document records no progress, no measurements, and no
+status — nothing here says what is built. It is the source the progress record depends on, never the
+other way round.
+**House rules:** [doc/conventions.md](doc/conventions.md). Rules are cited by id — `WEB-02`, `ASYNC-03` — never restated; a rule this project deliberately breaks is recorded here as an exception naming its id.
 
 ### Contents
 
@@ -87,7 +90,7 @@ Requirement ids are referenced by the validation gates in §12.
 | **FR-12** | Warn before export, listing ledger rows that will cause visible loss. | Must |
 | **FR-13** | Save and reopen a workspace with no loss of tree, styles, or layout. | Must |
 | **FR-18** | Extract embedded fonts from the source deck and render text with them. | Must — the font risk mitigation in §8 and §13 depends on it |
-| **FR-14** | Export a self-contained HTML deck player (§7). | Should |
+| **FR-14** | Export a portable HTML deck player — a folder by default, a single file on request (§7). | Should |
 | **FR-15** | Undo and redo any mutation. | Should |
 | **FR-16** | Store per-target layout overrides for nodes that need to differ at one ratio. | Should |
 | **FR-17** | Drive the same operations through an MCP adapter. | Could |
@@ -167,6 +170,11 @@ Every case maps to an API error code (see [`doc/api/core-api-spec.md`](doc/api/c
 | Embedded font present but undecodable | Falls through to substitution; ledgered `cosmetic` | — |
 | Disk full or read-only output path | Export fails without a partial file | `IO_ERROR` |
 
+**Codes are assigned where the failure is recognized** (API-03). The parser raises a typed parse
+failure rather than a bare `Error`, so an encrypted or truncated archive reaches the user as
+`PARSE_ERROR` with its remediation, instead of decaying to `IO_ERROR` or `INTERNAL` in a shared
+catch that can only guess what went wrong.
+
 ---
 
 ## 4. Pipeline Architecture
@@ -217,6 +225,10 @@ Ingest produces two artifacts on disk, not just an in-memory model:
 **Ours and theirs are separated, one level apart.** Everything from the source archive lives under `res/`, untouched; the manifest sits beside it. Three things follow: re-packaging a workspace into a `.pptx` is simply *zip `res/`* — no file to exclude by name, no chance that a deck legitimately containing a root `manifest.json` collides with ours; `PartRecord.path` stays exactly as the archive names it, so nothing is rewritten on the way out; and it is obvious at a glance which bytes are the user's original. Joining a part path to disk is a single constant prefix.
 
 **Every path in the manifest is relative.** The workspace is a user-owned document that can be moved, copied, or committed to version control, so an absolute path stored anywhere inside it is a bug. The originating deck is identified by `sha256` rather than by location; `source.relPath` is optional and advisory — a convenience for "reveal the original", omitted entirely when the source sits outside the workspace tree.
+
+The same rule applies to `ExportRecord.outputPath`: it is stored relative to the workspace directory,
+even when the caller supplied an absolute destination outside that directory. The API may accept an
+absolute output path as an operation parameter, but serialization converts it to a relative document path.
 
 The manifest answers, at any moment: **what did we model, what did we not model, and where did each modeled thing come from.** Three consumers depend on it — the app (to reopen a session), the fidelity baseline (computed from the ledger rather than judged by hand), and any future surgical XML writer (which needs byte ranges to splice into).
 
@@ -313,11 +325,27 @@ Parent pointers permit cycles, so four invariants are checked at load: exactly o
 
 Part path, `spid`, xpath, an optional byte range, plus original bounds, `z`, rotation and flips. Provenance and geometry live in one record because neither is meaningful without the other, and both are written once at ingest and never edited.
 
+**Bounds are slide-absolute.** OOXML nests coordinate spaces: a group declares `a:chOff`/`a:chExt`,
+and its children's offsets are expressed in that child space rather than in slide coordinates.
+Ingest resolves the nesting once and stores slide-absolute EMU, keeping the declared child-space
+values alongside them for a future surgical writer. The alternative — storing raw child-space
+numbers — pushes the same transform onto the renderer, the exporter, and the fidelity check, where
+three implementations must agree and any one of them can be wrong silently. A coordinate space is a
+property of the source, so it is resolved at ingest; §5.4's compute-rather-than-store applies to
+values derived from *authored* intent, which this is not.
+
 The identity half is the **join key** across three representations — original XML, rendered HTML, exported shape — which is what allows a one-way lossy export to still be reconciled against its input, and what a surgical writer would splice into if the write path is ever replaced.
 
 ### 5.3 `unmodeled[]` — the loss ledger
 
 Every part or shape the model cannot carry gets a row with a `kind`, a `severity` (`cosmetic` / `contentLoss` / `blocking`), and a `restorable` flag — **written at ingest, not discovered at export.** Three consequences: the fidelity baseline becomes computable, the user is warned *before* a file is written, and "every skipped part has a row" becomes a test assertion rather than a hope.
+
+**`PartRecord.role` records what actually happened to a part**, never what would be convenient. A
+part labelled `modeled` because it is uninteresting — rather than because it was parsed into the
+tree — silences the ledger assertion instead of satisfying it, and this is the one structure whose
+entire value is that it is honest. `kind` is likewise specific where the content type says so
+(`theme`, `slideMaster`, `chart`, `notes`), because a ledger of `unknown` rows tells the user
+nothing they can act on.
 
 ### 5.4 Original versus computed
 
@@ -348,6 +376,12 @@ The same rule protects the schema's `ext` contract, since a serializer that enum
 
 In `ShapeNodeData` the split is visible field by field: `source` is original and absent on authored containers; `z`, `opacity`, `isVisible`, `layout`, `overrides`, `styleRef`, and `styleOverrides` are authored, with `z` and `layout` seeded from `source` at ingest. Field-level detail is in [`manifest.ts`](src/core/model/manifest.ts) and deliberately not repeated here.
 
+Modeled leaf payload is explicit rather than hidden in an extension bag: text frames carry their plain
+text in `ShapeNodeData.text`, and pictures carry an `image` reference containing the archive-relative
+part path and content type. The bytes remain untouched under `res/`; the manifest reference is what lets
+the HTML renderer inline the image while preserving portability. Rich run-level text formatting and
+unrecognized media metadata remain eligible for loss-ledger rows and extension data.
+
 `LayoutSpec` is deliberately small — reflow intent, not a mirror of CSS. One type covers a node's behavior as an item (`mode`, `width`/`height`, min/max, `aspectLock`, `align`, `grow`, `order`, `gridArea`, `margin`) and as a container (`display`, `direction`, `wrap`, `gap`, `padding`, `justify`, `alignItems`, `templateColumns`/`templateRows`); the container half is meaningful only when `display` is set.
 
 **Units follow the same split.** Source geometry is EMU. Authored sizes are plain CSS strings — `"50%"`, `"1fr"`, `"auto"`, `"24pt"`, `"120px"` — because the browser resolves layout and we hand the result to the exporter. Fixed px converts at 9525 EMU/px.
@@ -356,7 +390,7 @@ In `ShapeNodeData` the split is visible field by field: `source` is original and
 
 `targets` is a map of `{ label, cx, cy }` keyed by a stable id that per-ratio overrides attach to.
 
-**One rule set, sparse overrides.** A node's `layout` is authored to work at any ratio; `overrides[targetId]` stores only the properties that genuinely differ. A target absent from the map inherits `layout` unchanged, which should be the common case. This keeps the manifest small and gives one place to edit, rather than N full copies drifting apart.
+**One rule set, sparse overrides.** A node's `layout` is authored to work at any ratio; `overrides[targetId]` stores only the properties that genuinely differ and may omit `mode` when it is not the changed property. A target absent from the map inherits `layout` unchanged, which should be the common case. This keeps the manifest small and gives one place to edit, rather than N full copies drifting apart.
 
 ### 5.6 Containers are virtual, and there is always a root
 
@@ -415,6 +449,15 @@ Both use the same `react-complex-tree` controller, and selection is shared. Node
 
 `schemaVersion` bumps only for breaking changes (additive optional fields do not); string unions are open so unknown values degrade gracefully instead of failing to parse; every major record carries a namespaced `ext` bag that readers must preserve even when they do not understand it.
 
+**The freeze point is v1, and it is not now** (CONTRACT-01). There is no partial release, so nothing
+outside this repository consumes the manifest schema, the API envelope, the error vocabulary, or the
+exported HTML. All four are provisional through the final phase and none may be labelled frozen
+before then — the label is what suppresses changes that are still free. Two consequences:
+`schemaVersion` stays `1` and is not bumped for breaking changes before v1, and **no migration code
+is written** — a workspace on an outdated shape is rebuilt by re-importing its source deck
+(CONTRACT-02), which is what `source.sha256` and the untouched `res/` tree make possible. Provisional
+means current and changed with cause, not undecided.
+
 ---
 
 ## 6. Export Semantics — PPTX
@@ -429,6 +472,21 @@ Both use the same `react-complex-tree` controller, and selection is shared. Node
 
 **The promise to the user is "export a redesigned deck," not an edited original** — stated plainly in the UI, with `contentLoss` and `blocking` ledger rows surfaced before the file is written.
 
+**The baseline is a go/no-go input, not an acceptance threshold.** It is produced by exporting a
+fixture, reparsing the output through our own ingest path, and recording what survived: leaves in and
+out, maximum matched-geometry drift in EMU, text mismatches, dropped `spid`s. The committed number
+lives in [`test/fidelity-baseline.json`](test/fidelity-baseline.json) so the decision that rests on
+it can be re-examined rather than recalled.
+
+Three properties of the measurement travel with it, and any reading of the number that ignores them
+is wrong. Drift is computed only across pairs matched by exact text equality, so a frame whose text
+is mangled leaves the drift statistic rather than worsening it — the metric is biased optimistic by
+construction. The number means nothing without the fixture that produced it, and a fixture only
+exercises what it contains: rotation, multi-paragraph text, nested coordinate spaces, embedded fonts,
+and real image formats each need to be present before the baseline says anything about them. And the
+gate must fail rather than skip when its browser is absent (TEST-01) — a measurement a decision rests
+on cannot be allowed to quietly not happen.
+
 **Any user-set aspect ratio is supported.** Target slide size is an export parameter in EMU, defaulting to the source deck's. This is tractable precisely because the browser resolves layout for us. The target is recorded in the manifest — the same project may be exported at several ratios, and fidelity numbers only mean something against a stated target.
 
 ---
@@ -442,17 +500,52 @@ HTML is the **structure-preserving** output, and the asymmetry is worth stating 
 | Containers | Flattened away | Preserved as nested elements |
 | Styles | Baked per shape | Emitted once as CSS classes |
 | Masks, z | Materialized in paint order | Native `z-index` and stacking |
-| Re-importable | No | Yes — the manifest travels inside the file |
+| Re-importable | No | Yes — the manifest travels beside or inside the output |
 
 **The output is a deck player, not a document.** One slide per viewport, filling the screen at its aspect ratio, with keyboard and swipe navigation between slides. This is the form closest to what a `.pptx` is, and it keeps "a slide is a fixed frame" true — which the whole layout model depends on. It costs a small navigation runtime inlined in the file; there is no scrolling-document mode in v1.
 
-**Output is a single self-contained `.html` file.** Images and assets inline as data URIs, so the file can be mailed or dropped on a server with nothing beside it. Data URIs add ~33%, so at NFR-01 scale the file can reach hundreds of MB; the estimated size is reported before writing, and a folder-output mode (assets beside the HTML) is offered past a threshold.
+**Output is a folder by default: `deck.html` beside an `assets/` directory** (WEB-02). Inlining
+every asset as a data URI costs about a third again in size, blocks first paint because the bytes are
+parsed as part of the document, defeats HTTP caching entirely, and cannot carry video at all. So only
+small assets inline — images under a per-file threshold and under a total budget — while fonts always
+inline as subset `woff2`, because a missing font silently changes layout where a missing image merely
+shows a gap, and text metrics are the fidelity risk this project actually has (§8).
 
-**Styles become CSS classes.** The `styles` map emits one class per entry and nodes carry the class name, so the batch-edit relationship survives into the output — editing the deck's CSS afterwards restyles every member, exactly as it did in the app.
+**Media loads on demand.** Images carry `loading="lazy"` with explicit intrinsic dimensions, so
+deferring them costs no reflow; audio and video carry `preload="none"`; and the player attaches
+sources only for the current slide and its immediate neighbours. A deck player knows exactly which
+slide is on screen, which makes slide-scoped laziness both trivial and the largest win available —
+larger than anything at the encoding layer.
 
-**Targets become container queries, not media queries.** Media queries key off viewport dimensions; what varies here is the *slide's* ratio. Each slide is a container, and per-target `overrides` compile into `@container` blocks scoped to it. A deck authored for one ratio produces no queries at all.
+**Single-file mode remains, opt-in.** Mailing one file is a real use for a small deck, so the
+exporter still offers it, with the estimated size reported before writing.
 
-**The manifest rides along.** A `<script type="application/json">` block carries the manifest, making the exported HTML re-openable in SlideMesh — the one output that is not a dead end. (Reading it back is not implemented in v1; emitting it costs nothing and keeps the door open.)
+**Styles become CSS classes.** The `styles` map emits one class per entry and nodes carry the class
+name, so the batch-edit relationship survives into the output — editing the deck's CSS afterwards
+restyles every member, exactly as it did in the app.
+
+**Class names come from one vocabulary** shared by the element emitter and the stylesheet (WEB-01).
+Structural classes — the slide, a text frame, an image — are literal constants that both sides
+import; only style-entry classes are derived from an id, and the derivation is a single exported
+function. A stylesheet rule that targets a name the emitter never produces fails silently: nothing
+errors, the rule simply never matches, and the symptom surfaces as missing behaviour somewhere far
+away.
+
+**One target per output in v1; container queries are a Phase 3 addition.** The player compiles for a
+single target and inlines that target's overrides, which is all a deck authored for one ratio ever
+needs. Where several ratios must live in one file, the mechanism is `@container` and it needs no
+JavaScript: media queries key off the viewport, whereas what varies here is the *slide's* ratio, and
+a slide is already a container. The limit is that `@container` can only key off measured size, while
+a target is an id rather than a ratio — so two targets sharing an aspect ratio are indistinguishable,
+and an override that is not ratio-driven has nothing to match on. Both cases are ledgered rather than
+silently resolved. Emitting one copy of every slide per target was considered and rejected: it
+multiplies the file and still needs something to choose the variant.
+
+**The manifest rides along.** In folder mode it is a sibling `manifest.json` — byte-identical to the
+workspace's own, so re-import needs no second parser; in single-file mode it is a
+`<script type="application/json">` block. Either way the exported deck is the one output that is not
+a dead end. (Reading it back is not implemented in v1; emitting it costs nothing and keeps the door
+open.)
 
 Hidden nodes are omitted rather than emitted with `display: none`, so the output contains no content the user chose to remove. Guides are never emitted.
 
@@ -495,6 +588,27 @@ The core exposes a pure TypeScript service API. External protocols (MCP, CLI) co
 * **Optimistic concurrency via `rev`** — a stale `clientRev` is rejected rather than silently overwriting.
 * **Long work returns a `jobId`** and streams progress events.
 
+**Each method declares which bindings expose it** (API-01). Not every method belongs on every
+surface, and deciding that per method invites inconsistent answers, so the matrix sits beside the
+method inventory in the API spec and is answered once. An agent reasons over structure: the MCP
+binding carries the tree, style, ledger, and preflight methods, and omits those whose payload is
+bulk bytes — `export.run` produces a file for a person, not context for a model (API-04). That
+boundary is provisional and tied to current agent capability, not a permanent claim about what
+agents may touch.
+
+**The workspace is selected per request** (API-02). `presentation.open` carries `workspacePath`, and
+the broker resolves a `WorkspaceIO` from it at that moment rather than holding one bound at
+construction. A resource bound at construction cannot honor the parameter meant to select it, which
+forces the host to mutate shared state next to the call — outside the queue, invisible to the API,
+and unavailable to every other binding.
+
+**Exception to ARCH-03, recorded deliberately.** The API returns model records directly: `tree.list`
+yields `TreeItemRecord[]`, and patches carry `TreeItemRecord` and `Style`. The manifest schema is
+therefore part of the wire contract, and the two freeze together (§5.10) rather than on separate
+schedules. A mapping layer that decouples them is introduced when an external consumer needs
+stability across a schema change — not before, because until then it would be a hop that protects
+nothing while persuading everyone otherwise.
+
 | Method | Params | Data |
 | :--- | :--- | :--- |
 | `presentation.open` | `path, workspacePath?` | `{ jobId }` |
@@ -516,7 +630,7 @@ flowchart LR
         R["React + Zustand<br/>projection of the manifest<br/>never touches the filesystem"]
     end
 
-    subgraph MAIN["Main Process — Node, the only writer"]
+    subgraph MAIN["Main Process — Node, the only manifest writer"]
         B["Command Broker<br/>validates, applies, bumps rev"]
         Q["Job Queue<br/>serial per workspace"]
         U["Undo stack<br/>inverse patches"]
@@ -524,7 +638,7 @@ flowchart LR
     end
 
     subgraph IW["Ingest Worker — utilityProcess"]
-        I["fflate + fast-xml-parser<br/>CPU-bound, crashable"]
+        I["fflate + fast-xml-parser<br/>CPU-bound, crashable<br/>writes res/ once at import"]
     end
 
     subgraph XR["Export Renderer — hidden BrowserWindow"]
@@ -549,12 +663,18 @@ flowchart LR
 
 | Process | Owns | Why separate |
 | :--- | :--- | :--- |
-| **Main** | Workspace, manifest, `rev`, job queue, undo stack, filesystem | Single writer means no locks and a strictly monotonic `rev`. Every mutation from every client funnels through one place. |
+| **Main** | `manifest.json`, `rev`, job queue, undo stack | The single *manifest* writer, which is the invariant `rev` and concurrent mutation need. Every mutation from every client funnels through one place. |
 | **UI Renderer** | React tree, Zustand store, preview | Sandboxed. Holds a *projection*, not a copy of record — applies patches, never writes files. |
-| **Ingest Worker** | Unzip, XML parse, manifest construction | CPU-bound and the most likely thing to crash on a malformed deck (NFR-09). Keeping it out of main is what keeps the window responsive (NFR-03). |
+| **Ingest Worker** | Unzip, XML parse, manifest construction, the one-time write of `res/` | CPU-bound and the most likely thing to crash on a malformed deck (NFR-09). Keeping it out of main is what keeps the window responsive (NFR-03). It owns `res/` because those bytes are written once at import and never again, so nothing is serialized against them (§10.3). |
 | **Export Renderer** | Flattened export DOM, `dom-to-pptx` | Needs a live DOM at exactly the target size, with no user zoom, scroll position, or panel width bleeding in. A hidden `BrowserWindow` makes export deterministic and independent of the UI's state. |
 
 Adapters are not a process role — they translate into the same envelope and go through the same broker, so an agent-driven edit and a click take identical paths, and both produce a patch every subscriber sees (§10.2).
+
+The project is ESM (`package.json` declares `type: module`), so the bundled main and utility-process
+entries load their process-specific Electron surfaces through `createRequire` from `electron/main` and
+`electron/utility`. The bare `electron` specifier does not expose those named exports when an ESM entry is
+launched by the current Electron release; the CJS preload remains the only bridge entry using the
+cross-process surface.
 
 ### 10.2 The message queue
 
@@ -562,6 +682,9 @@ One queue per workspace, in main.
 
 * **Mutations run serially; reads run concurrently.** Serialization is what makes `rev` meaningful and removes every race the store could otherwise have.
 * **Commands carry `clientRev`.** Stale ones are rejected rather than applied out of order.
+* **A job's long phase runs outside the queue; its commit runs inside it** (ASYNC-02). Unzipping, parsing, and rendering must not hold the lock — that is the entire reason they are jobs — but the moment a job applies its result it is an ordinary mutation: it re-enters the queue and revalidates the revision it began from. Otherwise a deck edited while ingest was running is silently overwritten by the deck that finished loading.
+* **A revision belongs to a document** (ASYNC-03). `rev` is monotonic for the life of the process and never resets on open; every request and event carries the `workspaceId` it applies to. A counter that restarts for a different document lets a token held from the previous one validate against the current one, and optimistic concurrency then protects nothing while appearing to.
+* **Anything that advances `rev` publishes its patch in the same step** (ASYNC-01). This includes bookkeeping writes such as `lastExport`: a silent bump leaves every subscriber stale with no way to learn the current revision, and the next edit they attempt is rejected for reasons the user cannot see.
 * **Coalescing.** Dragging a slider fires dozens of `tree.setLayout` calls a second; identical-target commands collapse to the last one while queued. Without this the undo stack fills with noise and the preview thrashes.
 * **Cancellation is first-class.** Every job takes an `AbortSignal`; opening a second deck cancels the first load rather than racing it.
 * **Bounded, with backpressure.** A full queue rejects with a retryable error instead of growing without limit.
@@ -569,7 +692,8 @@ One queue per workspace, in main.
 
 ### 10.3 Data movement
 
-* **Binary travels as transferables** over `MessageChannelMain` ports — the ingest worker and export renderer get direct ports to the broker, so archive bytes and generated `.pptx` bytes move without a relay hop.
+* **Bytes are never encoded as text to cross a boundary** (ARCH-02). Binary moves as a transferred `ArrayBuffer` over `MessageChannelMain`, which hands over ownership instead of copying. Base64 returned from a script evaluation costs a third again in size on top of two large string copies and a JSON hop — the worst available option, and the easiest one to reach for.
+* **Better still, the bytes do not move at all.** The ingest worker writes `res/` itself and returns only the manifest, so a 50 MB archive is never cloned back into main; the export renderer hands back an `ArrayBuffer` over a port rather than a string. What crosses a process boundary should be the smallest thing that answers the question.
 * **Only patches cross to the UI.** After the initial load the renderer receives changed records, never the whole manifest.
 * **Parts stay on disk.** Processes exchange paths and hashes, not file contents, except where bytes are genuinely the payload.
 
@@ -582,7 +706,13 @@ One queue per workspace, in main.
 
 ### 10.5 Security posture
 
-`contextIsolation: true`, `nodeIntegration: false`, sandboxed renderers (NFR-12). The preload bridge exposes exactly two functions — `invoke(request)` and `on(event, handler)` — because the API is single-channel with the method in the payload. Adding a method never widens the bridge. The export renderer loads only generated local content, never remote URLs. No network access at runtime (NFR-11).
+`contextIsolation: true`, `nodeIntegration: false`, sandboxed renderers (NFR-12). **The preload is
+emitted as CommonJS regardless of the project's module format** — a sandboxed renderer cannot load an
+ESM preload, so an `.mjs` bridge fails at load and leaves the renderer with no API at all rather than
+with an error anyone would recognize. The preload bridge exposes exactly two functions —
+`invoke(request)` and `on(event, handler)` — because the API is single-channel with the method in the
+payload, so adding a method never widens the bridge. The export renderer loads only generated local
+content, never remote URLs. No network access at runtime (NFR-11).
 
 ---
 
@@ -590,7 +720,7 @@ One queue per workspace, in main.
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Desktop Shell** | Electron + `electron-vite` | Native integration, fast HMR, secure IPC bridge. |
+| **Desktop Shell** | Electron + Vite (`vite-plugin-electron`) | Native integration, fast HMR, secure IPC bridge. Preload output is CommonJS (§10.5). |
 | **Frontend UI** | React + Vite + TypeScript | Component-driven reactive UI. |
 | **State** | Zustand | Store holding the renderer's projection of the manifest. |
 | **Tree Component** | `react-complex-tree` | Headless, accessible tree with drag-and-drop and multi-selection. |
@@ -601,55 +731,61 @@ One queue per workspace, in main.
 
 <!-- -->
 
+**The layout encodes the import boundary** (ARCH-01). One directory per runtime role, each with
+exactly one legal import set, so "core imports no React or Electron" is a lint rule over paths rather
+than a convention anyone has to remember. A tree that mixes roles in one directory can only be
+checked by grepping text, which passes on any violation that arrives transitively.
+
     slidemesh/
     ├── doc/
-    │   └── api/core-api-spec.md         # conventions & rationale (prose only)
+    │   ├── conventions.md               # house rules, cited by id
+    │   ├── conventions-rationale.md     # why and provenance
+    │   └── api/core-api-spec.md         # envelope, method inventory, binding matrix
     ├── src/
-    │   ├── core/                        # Framework-agnostic core domain logic
+    │   ├── core/                        # framework-agnostic domain logic
     │   │   ├── model/
     │   │   │   ├── manifest.ts          # THE schema — imported, not documented
     │   │   │   ├── order-key.ts         # fractional key algebra + compaction
     │   │   │   └── manifest.schema.json # generated from manifest.ts at build time
-    │   │   ├── api/
-    │   │   │   ├── types.ts            # request/response envelope
-    │   │   │   └── errors.ts           # code enum + remediation text (single source)
+    │   │   ├── api/                     # envelope, error codes + remediation, broker
     │   │   ├── parser/                  # ZIP & XML extraction, manifest construction
-    │   │   ├── transformer/             # Tree building & layout resolution
+    │   │   ├── transformer/             # tree building & layout resolution
     │   │   ├── compiler/                # HTML generation
-    │   │   └── index.ts                 # Single source of truth API barrel
-    │   ├── adapters/mcp/                # MCP transport & tool mappings
-    │   ├── main/                        # Electron main: the only manifest writer
-    │   │   ├── broker.ts                # command validation, patch application, rev
-    │   │   ├── queue.ts                 # per-workspace job queue, coalescing, cancel
-    │   │   ├── undo.ts                  # inverse-patch stack
-    │   │   └── persistence.ts           # atomic write, debounced autosave
-    │   ├── workers/ingest/              # utilityProcess: unzip + XML parse
+    │   │   └── index.ts                 # single source of truth API barrel
+    │   ├── main/                        # Electron main: broker host, jobs, manifest writes
+    │   ├── preload/                     # secure bridge: invoke() and on() — CommonJS output
+    │   ├── workers/ingest/              # utilityProcess: unzip, parse, write res/
     │   ├── export-renderer/             # hidden BrowserWindow: flat DOM + dom-to-pptx
-    │   ├── preload/                     # Secure bridge: invoke() and on()
-    │   └── renderer/src/
+    │   ├── adapters/mcp/                # MCP transport & tool mappings
+    │   └── renderer/                    # the UI app
     │       ├── components/
-    │       │   ├── TreeView/
-    │       │   │   ├── DependencyView/  # containment hierarchy
-    │       │   │   └── StyleView/       # projection: nodes grouped by styleRef
+    │       │   ├── TreeView/            # DependencyView + StyleView projection
     │       │   ├── DesignStudio/        # layout property panel
     │       │   └── PreviewPane/         # multi-viewport sandbox
     │       ├── store/                   # Zustand projection
     │       └── App.tsx
     ├── test/
-    │   ├── fixtures/                    # Synthesized .pptx decks (committed)
-    │   └── fonts/                       # Bundled faces for reproducible metrics (§8)
-    ├── scripts/
-    │   └── gen-schema.ts                # manifest.ts → manifest.schema.json
-    ├── electron.vite.config.ts
+    │   ├── fixtures/                    # synthesized .pptx decks (committed)
+    │   └── fonts/                       # bundled faces for reproducible metrics (§8)
+    ├── scripts/gen-schema.ts            # manifest.ts → manifest.schema.json
+    ├── vite.config.ts
     ├── package.json
     │
-    ├── out/                             # electron-vite bundle output          — ignored
-    ├── dist/                            # electron-builder installers          — ignored
-    ├── coverage/                        # Vitest coverage                      — ignored
-    ├── test-results/                    # Playwright artifacts                 — ignored
-    └── playwright-report/               # Playwright HTML report               — ignored
+    ├── dist-electron/                   # main, preload, worker bundles          — ignored
+    ├── dist/                            # renderer bundle and installers         — ignored
+    ├── coverage/                        # Vitest coverage                        — ignored
+    ├── test-results/                    # Playwright artifacts                   — ignored
+    └── playwright-report/               # Playwright HTML report                 — ignored
 
-`out`, `dist`, and `coverage` are already ignored; `test-results/` and `playwright-report/` must be added to `.gitignore`.
+Each role's legal imports, which is what the lint rule enforces:
+
+| Directory | May import | Must not import |
+| :--- | :--- | :--- |
+| `src/core/**` | nothing framework-specific | react, electron, mcp, node builtins |
+| `src/main/**`, `src/workers/**` | electron, node, `core` | react |
+| `src/renderer/**`, `src/export-renderer/**` | react, DOM, `core` | electron, node builtins |
+| `src/preload/**` | electron only | `core`, react |
+| `src/adapters/**` | its protocol SDK, `core` | react, electron |
 
 ### 11.1 Runtime directories
 
@@ -676,7 +812,7 @@ Export never writes into the workspace. The output path is the user's, and a fai
 | Manifest | Vitest / node | Schema validity; save → reload deep-equal; inventory covers every part; every `spid` resolves; every skipped part has a ledger row | FR-01, FR-03, FR-13 |
 | Tree invariants | Vitest / node | Single root, no cycles, parents resolve, sibling `order` unique | FR-04, FR-06 |
 | Order keys | Vitest / node | `keyBetween` monotonic; `compactSiblings` order-preserving and idempotent | FR-04 |
-| Isolation | Vitest / node | `core` fails to resolve a React, Electron, or MCP import | — |
+| Isolation | Vitest / node + lint | Every directory's imports match §11's role table; `core` resolves no React, Electron, or MCP import, transitively included | ARCH-01 |
 | Fidelity | Playwright | Load → HTML → export → reparse with our own ingest path; compare shape count, position, text, images within tolerance | FR-11 |
 | Text metrics | Playwright | Wrapped line count per text frame matches the source's declared frame, using bundled fonts | §8 |
 | Font extraction | Vitest / node | `.fntdata` de-obfuscates to a font the browser accepts; missing families resolve through the substitution table | FR-18 |
@@ -684,6 +820,21 @@ Export never writes into the workspace. The output path is the user's, and a fai
 | Structural smoke | Playwright + CLI | Headless LibreOffice over every export; nonzero exit or empty output means a malformed package | FR-11 |
 | Budgets | Playwright | NFR-02, NFR-05, NFR-06, NFR-07 measured on a fixture at NFR-01 scale | NFR-01…07 |
 | Latency classes | Vitest + Playwright | Every method meets its declared class budget at NFR-01 scale, measured at the broker boundary; a method exceeding its class fails rather than being re-budgeted | NFR-04 |
+
+**No gate may skip** (TEST-01). A test that guards itself on external state — an installed browser,
+a running dev server, an environment variable — reports success when that state is missing, and the
+gate quietly stops existing without a failing build to announce it. Every gate provisions what it
+needs or fails: the fidelity run uses Playwright's own managed browser and the bundled font set
+(§8), never a locally installed application.
+
+**Baselines assert a bound, not an equality.** A committed fidelity number is a ceiling to stay
+under. Asserting exact equality on a measured value means an unrelated rounding change in a browser
+update fails the suite, and the fix under deadline pressure is always to loosen the assertion.
+
+**The validator covers what readers dereference** (DATA-01), and is generated from `manifest.ts`
+rather than hand-written beside it. A hand-written second copy of the schema drifts from the first by
+construction: the field that goes unchecked is never the one that felt important, it is the one
+somebody added later.
 
 **Scope limit on fidelity testing:** it verifies leaf content and geometry only. Hierarchy is flattened on export and is not present in the output to compare against, so structure is validated against the manifest, never against an exported deck.
 
@@ -693,7 +844,7 @@ Export never writes into the workspace. The output path is the user's, and a fai
 
 ### Acceptance criteria for v1
 
-Thresholds to be confirmed once the baseline exists; stated now so "good enough" is a number rather than an opinion.
+Stated now so "good enough" is a number rather than an opinion. They are confirmed against the fidelity baseline (§6) as it broadens past a single fixture — a threshold agreed before the measurement is a threshold, whereas one agreed after it is a rationalization.
 
 | Criterion | Threshold |
 | :--- | :--- |
@@ -709,11 +860,11 @@ Thresholds to be confirmed once the baseline exists; stated now so "good enough"
 
 | Risk | Impact | Likelihood | Mitigation |
 | :--- | :--- | :--- | :--- |
-| **Export fidelity is worse than the product needs** | Fatal to the thesis | Unknown until measured | Measured first in Phase 1, before anything is built on it. **No pivot threshold is pre-registered** — the call is made on real numbers at the Phase 1 review, deliberately. Fallback paths (hybrid surgical writer, own OOXML emitter) stay reachable because `SourceRef.xmlByteRange` is captured at ingest, so the decision stays cheap to reverse. |
+| **Export fidelity is worse than the product needs** | Fatal to the thesis | Unknown until measured | Measured first in Phase 1, before anything is built on it. **No pivot threshold is pre-registered** — the call is made on real numbers at the Phase 1 review, deliberately. Fallback paths (hybrid surgical writer, own OOXML emitter) stay reachable because `SourceRef.xmlByteRange` is captured at ingest, so the decision stays cheap to reverse. The HTML output does not depend on this path (§7), so the decision can be taken on its own schedule without blocking the player. |
 | **Font metrics re-wrap text** | Visible, on nearly every deck | Medium — reduced by embedded-font extraction and metric-compatible substitution | Extract embedded fonts, substitute deliberately, bundle fonts for reproducible tests, warn at preflight (§8) |
 | **`dom-to-pptx` limits or abandonment** | Rewrite of the write path | Low — MIT, active, ~230k downloads/month | Write path isolated behind `export.run`; HTML export does not depend on it |
 | **Synthesized fixtures hide real-world breakage** | Overconfidence in the baseline | Medium | Baseline stated as a floor; revisit if real decks expose systematic gaps |
-| **Chromium layout changes across Electron versions** | Silent fidelity regressions | Medium | Fidelity numbers recorded per export in the manifest, so drift is visible as a regression |
+| **Chromium layout changes across Electron versions** | Silent fidelity regressions | Medium | **Deferred to Phase 4** (DOC-01): `ExportRecord.fidelity` is not written before then. The interim control is the CI fidelity gate, which must fail rather than skip (§12) |
 | **`LayoutSpec` grows into a CSS clone** | Complexity without payoff | Medium | Deliberately minimal; additions must be driven by a real deck that needs them |
 | **Budgets unmet at NFR-01 scale** | Product feels slow on real decks | Unknown | Budgets are tested, not assumed; process split exists to make them achievable |
 | **MCP revision churn** | Adapter rework | Low | Confined to `/src/adapters/mcp/`; version negotiated, not assumed |
@@ -721,6 +872,10 @@ Thresholds to be confirmed once the baseline exists; stated now so "good enough"
 ---
 
 ## 14. Architectural Principles
+
+These are the principles specific to SlideMesh. General house rules live in
+[doc/conventions.md](doc/conventions.md) and are cited by id where they apply; the one exception this
+project takes is recorded in §9.
 
 1. **Core stays framework-agnostic.** `src/core/` imports no React, Electron, or MCP types; all access crosses `src/core/index.ts`. The renderer-side export step is not an exception — the PPTX write is simply not core's job.
 2. **Maintainability over black-box plugins — ingest only.** On the `.pptx` → XML → HTML path, unmaintained third-party rendering plugins are rejected: they hide shape mapping and produce bugs we cannot fix. This does not extend to the write path, where `dom-to-pptx` is a deliberate choice.
