@@ -6,6 +6,7 @@ import { apiError } from '../src/core/api/errors';
 import { CoreBroker, type SourceFile } from '../src/core/api/broker';
 import type { ApiRequest, ApiResponse, CoreEvent } from '../src/core/api/types';
 import { runBrowserExport } from './export';
+import { IngestWorker } from './ingest';
 import { FileWorkspace } from './workspace';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -17,9 +18,11 @@ export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist');
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 'public') : RENDERER_DIST;
 
 const PRELOAD_PATH = path.join(__dirname, 'preload.mjs');
+const INGEST_WORKER_PATH = path.join(__dirname, 'ingest-worker.js');
 const activeWorkspace = new FileWorkspace(path.join(process.env.APP_ROOT, 'workspace'));
 const windows = new Set<BrowserWindow>();
 let mainWindow: BrowserWindow | undefined;
+let ingestWorker: IngestWorker | undefined;
 
 const broker = new CoreBroker({
   workspace: activeWorkspace,
@@ -32,6 +35,17 @@ const broker = new CoreBroker({
       fileName: path.basename(absoluteSourcePath),
       ...(relPath ? { relPath } : {}),
     };
+  },
+  ingestPptx: async (source) => {
+    if (!ingestWorker) throw apiError('PARSE_ERROR', { message: 'PPTX ingest worker is not ready' });
+    try {
+      return await ingestWorker.ingest(source);
+    } catch (error) {
+      throw apiError('PARSE_ERROR', {
+        message: error instanceof Error ? error.message : String(error),
+        details: { stage: 'ingest-worker' },
+      });
+    }
   },
   runExport: (args) => {
     const outputPath = path.isAbsolute(args.outputPath)
@@ -140,11 +154,16 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
+app.on('before-quit', () => {
+  ingestWorker?.stop();
+});
+
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow();
 });
 
 void app.whenReady().then(() => {
   activeWorkspace.setRoot(path.join(app.getPath('documents'), 'SlideMesh Workspace'));
+  ingestWorker = new IngestWorker(INGEST_WORKER_PATH);
   mainWindow = createWindow();
 });

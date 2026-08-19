@@ -10,7 +10,10 @@ export default defineConfig({
     electron({
       main: {
         // Shortcut of `build.lib.entry`.
-        entry: 'electron/main.ts',
+        entry: {
+          main: 'electron/main.ts',
+          'ingest-worker': 'electron/ingest-worker.ts',
+        },
       },
       preload: {
         // Shortcut of `build.rollupOptions.input`.

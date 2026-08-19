@@ -12,10 +12,12 @@ import type { ExportRecord, SlideMeshManifest, Style, TreeItemRecord } from '../
 import {
   importPptxToWorkspace,
   openManifest,
+  persistPptxToWorkspace,
   saveManifest,
   WorkspaceError,
   type WorkspaceIO,
 } from '../workspace/document';
+import type { PptxParseResult } from '../parser/pptx';
 import type {
   ApiError,
   ApiRequest,
@@ -47,6 +49,7 @@ export interface ExportJobResult {
 export interface CoreBrokerDependencies {
   workspace: WorkspaceIO;
   readSource?: (path: string) => Promise<SourceFile>;
+  ingestPptx?: (source: SourceFile) => Promise<PptxParseResult>;
   runExport?: (args: {
     manifest: SlideMeshManifest;
     outputPath: string;
@@ -284,7 +287,12 @@ export class CoreBroker {
           throw apiError('IO_ERROR', { message: 'No source reader is configured for presentation.open' });
         }
         const source = await this.dependencies.readSource(params.path);
-        await importPptxToWorkspace({ io: this.dependencies.workspace, ...source });
+        if (this.dependencies.ingestPptx) {
+          const parsed = await this.dependencies.ingestPptx(source);
+          await persistPptxToWorkspace({ io: this.dependencies.workspace, parsed });
+        } else {
+          await importPptxToWorkspace({ io: this.dependencies.workspace, ...source });
+        }
         this.manifest = await openManifest(this.dependencies.workspace);
       }
       this.revision = 0;

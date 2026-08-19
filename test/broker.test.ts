@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CoreBroker, type SourceFile } from '../src/core/api/broker';
 import type { CoreEvent, Method, MethodParams, ApiRequest } from '../src/core/api/types';
+import { ingestPptx as parsePptx } from '../src/core/parser/pptx';
 import type { WorkspaceIO } from '../src/core/workspace/document';
 import { synthesizedPptx } from './fixtures/synthesized';
 
@@ -58,10 +59,15 @@ describe('core API broker', () => {
     const workspace = new MemoryWorkspace();
     const source: SourceFile = { data: synthesizedPptx(), fileName: 'synthesized.pptx' };
     const exportCalls: string[] = [];
+    const ingestCalls: string[] = [];
     let idSequence = 0;
     const broker = new CoreBroker({
       workspace,
       readSource: async () => source,
+      ingestPptx: async (received) => {
+        ingestCalls.push(received.fileName);
+        return parsePptx(received);
+      },
       runExport: async ({ targetId, outputPath, emit }) => {
         exportCalls.push(outputPath);
         emit({ type: 'job.progress', phase: 'rendering', pct: 50 });
@@ -91,6 +97,7 @@ describe('core API broker', () => {
     const openJobId = opened.data.jobId;
     const openDone = await waitForEvent(events, (event) => event.type === 'job.done' && event.jobId === openJobId);
     expect(openDone.type).toBe('job.done');
+    expect(ingestCalls).toEqual(['synthesized.pptx']);
     expect(broker.snapshot?.source.fileName).toBe('synthesized.pptx');
     expect(broker.rev).toBe(0);
 

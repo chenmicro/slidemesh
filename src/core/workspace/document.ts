@@ -20,6 +20,11 @@ export interface WorkspaceImportOptions extends PptxIngestOptions {
   io: WorkspaceIO;
 }
 
+export interface PersistedPptxOptions {
+  io: WorkspaceIO;
+  parsed: PptxParseResult;
+}
+
 export class WorkspaceError extends Error {
   readonly path?: string;
 
@@ -45,6 +50,12 @@ export async function importPptxToWorkspace(options: WorkspaceImportOptions): Pr
   } catch (error) {
     throw new WorkspaceError(`PPTX ingest failed: ${String(error)}`, undefined, { cause: error });
   }
+  return persistPptxToWorkspace({ io: options.io, parsed });
+}
+
+/** Persist an already-parsed archive. This is the main-process half of worker ingest. */
+export async function persistPptxToWorkspace(options: PersistedPptxOptions): Promise<{ manifest: SlideMeshManifest; parsed: PptxParseResult }> {
+  const { parsed } = options;
   assertValidManifest(parsed.manifest);
 
   try {

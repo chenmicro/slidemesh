@@ -33,9 +33,10 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
   adapter, debug window, and hidden BrowserWindow export runner are wired and bundled with dom-to-pptx
   2.1.1. A real Chromium round trip now has a committed baseline; its first image-loss result exposed an
   invalid fixture placeholder, which was corrected to a valid 1×1 PNG before recording the final numbers.
-  The ingest `utilityProcess` split and Electron runtime smoke remain.
-- **Next action:** Finish the ingest worker/runtime gates before Phase 1 review, then expand the fidelity
-  matrix to real image formats and additional fixtures.
+  PPTX parsing now runs in a bundled Electron `utilityProcess`; the main process remains the only
+  manifest/resource writer. Electron runtime launch/export smoke remains.
+- **Next action:** Run the Electron runtime gates before Phase 1 review, then expand the fidelity matrix
+  to real image formats and additional fixtures.
 - **Why next:** Every component reads or writes the manifest, so its shape must be settled before anything
   is built on it. Nothing is blocked — all open questions closed 2026-08-17; decisions taken since are recorded below.
 
@@ -48,7 +49,7 @@ TypeScript below 6.1; npm's TypeScript 7.x latest cannot run this schema/lint to
 - [ ] The manifest survives save → reload with no loss.
 - [x] The tree renders to HTML whose geometry matches the parsed EMU bounds at the target slide size.
 - [x] That HTML exports through `dom-to-pptx` to a structurally valid `.pptx` (renderer path implemented; structural smoke is still a validation gate).
-- [ ] **Fidelity baseline measured and committed** — per fixture, what survived and what was dropped.
+- [x] **Fidelity baseline measured and committed** — per fixture, what survived and what was dropped.
 - [ ] An edited cycle (one shape moved, one hidden) produces correspondingly changed output.
 - [ ] `src/core/` compiles and tests pass with no React, Electron, or MCP import.
 - [x] Request/response envelope implemented per the API spec — `ok` union, error codes, `rev`, patches —
@@ -133,7 +134,8 @@ Settled; see the linked sections for rationale.
 10. **Shell and process split — complete 2026-08-19:** Electron main owns the broker, active filesystem
    workspace, IPC event fan-out, and hidden export `BrowserWindow`; the secure preload exposes only
    `invoke` and `on`; the debug window opens a local file, dumps the tree, and hosts the compiled preview.
-   Runtime launch/export smoke and the ingest `utilityProcess` split remain before Phase 1 closes.
+   PPTX parsing runs in a bundled `utilityProcess`, while parsed bytes are persisted by the main-process
+   workspace adapter. Runtime launch/export smoke remains before Phase 1 closes.
 
 Steps 5–6 carry the project's risk: whether what survives the HTML round trip is good enough to hand back
 to a user. Measure before starting any later phase.
@@ -171,6 +173,7 @@ Phase 1 gates — all must pass before Phase 2. Strategy and scope limits in des
 | Font extraction: `.fntdata` de-obfuscates; substitution table resolves | Not written |
 | HTML player: navigation, container queries, embedded manifest | Compiler output, navigation script, target overrides, and embedded manifest covered; browser smoke pending |
 | Electron shell: secure preload, broker IPC, debug window, hidden export renderer | Main/preload/renderer bundle and adapter tests covered; runtime launch/export smoke pending |
+| Ingest process split: parser isolation and main-process persistence | Worker bundle, broker seam, typecheck, lint, and Vitest coverage pass; runtime crash/restart smoke pending |
 | Budgets: NFR-01…07 on the largest fixture | Not measured |
 | Latency classes: every method within its declared class | Not measured |
 | Fidelity baseline committed | `test/fidelity-baseline.json`: 3 leaves in, 3 out, 148 EMU drift, 0 text mismatches, no dropped spids |
@@ -192,18 +195,19 @@ network access for platform artifacts and signing credentials.
 | [README.md](README.md) | Committed `1107761`. Orientation and document index. |
 | `CHECKPOINT.md` | This file. |
 | [LICENSE](LICENSE), [.gitignore](.gitignore) | Committed `4d78cfd`. |
-| `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript shell; secure bridge, filesystem workspace, debug window, and hidden dom-to-pptx runner are wired. |
+| `package.json`, `vite.config.ts`, `electron/`, `src/App.tsx` | Electron/Vite React TypeScript shell; secure bridge, filesystem workspace, debug window, hidden dom-to-pptx runner, and bundled ingest worker are wired. |
 | `src/core/model/manifest-utils.ts` | Runtime validation and explicit durable serialization. |
 | `src/core/parser/`, `test/fixtures/`, `test/*.test.ts` | Fixture-backed PPTX ingest and core contract tests. |
 | `src/core/workspace/` | Injected workspace import, atomic manifest save, and manifest reopen. |
 | `src/core/transformer/` | Tested parent-pointer mutations, visibility cascades, and paint ordering. |
 | `src/core/compiler/` | Framework-agnostic nested preview and flattened export-DOM compilers. |
 | `src/export-renderer.ts`, `src/bridge.ts` | BrowserWindow export hook and the two-function renderer bridge contract. |
+| `electron/ingest.ts`, `electron/ingest-worker.ts` | Main-process utility-process client and isolated PPTX parser entry point. |
 | `test/fidelity.test.ts`, `test/fidelity-baseline.json` | Opt-in Chromium export/reparse smoke and committed synthesized-deck baseline. |
 
-`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, broker, compiler, and shell
-steps; nothing beyond the initial commit has been pushed. The fidelity baseline step is ready to commit after
-the validation commands recorded above.
+`dev` contains the committed bootstrap, manifest/parser, workspace, transformer, broker, compiler, shell,
+fidelity-baseline, and ingest-process steps; nothing has been pushed. The remaining work is runtime smoke and
+additional fidelity coverage.
 
 ## Commit policy
 
